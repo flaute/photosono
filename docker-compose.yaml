@@ -1,0 +1,19 @@
+services:
+  photosono:
+    build: .
+    container_name: photosono
+    restart: unless-stopped
+    # User and group that own the files photosono writes. Root by default; in an unprivileged
+    # Proxmox LXC set these to the owner of the output folders, e.g. PHOTOSONO_UID=1000.
+    user: "${PHOTOSONO_UID:-0}:${PHOTOSONO_GID:-0}"
+    volumes:
+      - /mnt/usbhdd4/data/pics:/input:ro   # read-only: photosono never changes your sources
+      - /mnt/usbhdd3/data/originals:/originals
+      - /mnt/usbhdd3/data/unknown-type:/unknown-type
+      - /mnt/usbhdd3/data/corrupted:/corrupted
+      - /mnt/usbhdd3/data/invalid-size:/invalid-size
+    environment:
+      PHOTOSONO_SCAN_INTERVAL: 1h   # pause after each scan, e.g. 30m, 6h, 24h
+      PHOTOSONO_MIN_WIDTH: 100      # smaller photos/videos go to invalid-size; 0 = no check
+      PHOTOSONO_MIN_HEIGHT: 100
+      TZ: Europe/Berlin             # time zone for log timestamps
