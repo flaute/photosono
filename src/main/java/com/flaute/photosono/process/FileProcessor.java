@@ -10,6 +10,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileSystemException;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.regex.Pattern;
 
@@ -33,6 +36,13 @@ public class FileProcessor {
         ERROR
     }
 
+    /** What happened to a file; {@code detail} explains rejections and errors, otherwise null. */
+    public record Result(Outcome outcome, String detail) {
+        static Result of(Outcome outcome) {
+            return new Result(outcome, null);
+        }
+    }
+
     private final PhotosonoProperties properties;
     private final MediaInspector inspector;
 
@@ -41,16 +51,16 @@ public class FileProcessor {
         this.inspector = inspector;
     }
 
-    public Outcome process(Path file) {
+    public Result process(Path file) {
         try {
             String hash = Sha256.of(file);
 
             // Checked before inspecting: on rescans almost every file is already stored,
             // and this keeps a file where it was first put even if the size limits change.
-            for (Path dir : properties.outputDirs()) {
+            for (Path dir : properties.storeDirs()) {
                 if (ShardedStore.contains(dir, hash)) {
                     log.debug("Already stored: {} ({})", file, hash);
-                    return Outcome.ALREADY_STORED;
+                    return Result.of(Outcome.ALREADY_STORED);
                 }
             }
 
@@ -58,7 +68,7 @@ public class FileProcessor {
                 case Inspection.Unsupported(String extension) -> {
                     String kept = SAFE_EXTENSION.matcher(extension).matches() ? extension : "";
                     yield store(file, hash, kept, properties.unknownTypeDir(), Outcome.UNKNOWN_TYPE,
-                            "unknown type");
+                            "not a photo or video");
                 }
                 case Inspection.Corrupted(var format, String reason) ->
                         store(file, hash, format.extension(), properties.corruptedDir(), Outcome.CORRUPTED, reason);
@@ -74,18 +84,28 @@ public class FileProcessor {
         } catch (IOException | RuntimeException e) {
             log.error("Could not process {}: {}", file, e.toString());
             log.debug("Details", e);
-            return Outcome.ERROR;
+            return new Result(Outcome.ERROR, describe(e));
         }
+    }
+
+    /** A short, readable reason for the report, e.g. "permission denied". */
+    public static String describe(Exception e) {
+        return switch (e) {
+            case AccessDeniedException ignored -> "permission denied";
+            case NoSuchFileException ignored -> "file disappeared";
+            case FileSystemException fse when fse.getReason() != null -> fse.getReason();
+            default -> e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+        };
     }
 
     private boolean isTooSmall(Inspection.Dimensions dimensions) {
         return dimensions.width() < properties.minWidth() || dimensions.height() < properties.minHeight();
     }
 
-    private Outcome store(Path file, String hash, String extension, Path root, Outcome outcome, String reason)
+    private Result store(Path file, String hash, String extension, Path root, Outcome outcome, String reason)
             throws IOException {
         if (ShardedStore.store(file, root, hash, extension) == ShardedStore.Result.ALREADY_PRESENT) {
-            return Outcome.ALREADY_STORED;
+            return Result.of(Outcome.ALREADY_STORED);
         }
         Path target = ShardedStore.shardDir(root, hash);
         if (outcome == Outcome.CORRUPTED) {
@@ -95,6 +115,6 @@ public class FileProcessor {
         } else {
             log.info("Stored {} -> {}", file, target);
         }
-        return outcome;
+        return new Result(outcome, reason);
     }
 }

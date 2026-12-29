@@ -22,11 +22,10 @@ class PhotosonoApplicationTests {
 
     @DynamicPropertySource
     static void folders(DynamicPropertyRegistry registry) {
-        registry.add("photosono.input-dir", () -> temp.resolve("input").toString());
-        registry.add("photosono.originals-dir", () -> temp.resolve("originals").toString());
-        registry.add("photosono.unknown-type-dir", () -> temp.resolve("unknown-type").toString());
-        registry.add("photosono.corrupted-dir", () -> temp.resolve("corrupted").toString());
-        registry.add("photosono.invalid-size-dir", () -> temp.resolve("invalid-size").toString());
+        for (String dir : new String[]{"input", "processed", "originals", "unknown-type", "corrupted", "invalid-size"}) {
+            registry.add("photosono." + dir + "-dir", () -> temp.resolve(dir).toString());
+        }
+        registry.add("photosono.report-file", () -> temp.resolve("photosono-report.txt").toString());
         registry.add("photosono.scan-interval", () -> "30m");
     }
 
@@ -39,16 +38,20 @@ class PhotosonoApplicationTests {
         assertThat(properties.scanInterval()).isEqualTo(Duration.ofMinutes(30));
         assertThat(properties.minWidth()).isEqualTo(100);
         assertThat(properties.minHeight()).isEqualTo(100);
+        assertThat(properties.minFileAge()).isEqualTo(Duration.ofMinutes(10));
     }
 
     @Test
     void rejectsInvalidSettings() {
         Path p = Path.of("x");
-        assertThatThrownBy(() -> new PhotosonoProperties(p, p, p, p, p, 100, 100, Duration.ZERO))
+        Duration h = Duration.ofHours(1);
+        assertThatThrownBy(() -> new PhotosonoProperties(p, p, p, p, p, p, p, 100, 100, Duration.ZERO, h))
                 .hasMessageContaining("scan-interval");
-        assertThatThrownBy(() -> new PhotosonoProperties(p, p, p, p, p, -1, 100, Duration.ofHours(1)))
+        assertThatThrownBy(() -> new PhotosonoProperties(p, p, p, p, p, p, p, -1, 100, h, h))
                 .hasMessageContaining("min-width");
-        assertThatThrownBy(() -> new PhotosonoProperties(null, p, p, p, p, 100, 100, Duration.ofHours(1)))
+        assertThatThrownBy(() -> new PhotosonoProperties(p, p, p, p, p, p, p, 100, 100, h, h.negated()))
+                .hasMessageContaining("min-file-age");
+        assertThatThrownBy(() -> new PhotosonoProperties(null, p, p, p, p, p, p, 100, 100, h, h))
                 .hasMessageContaining("input-dir");
     }
 }

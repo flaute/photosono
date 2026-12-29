@@ -1,6 +1,7 @@
 package com.flaute.photosono.process;
 
 import com.flaute.photosono.TestImages;
+import com.flaute.photosono.TestSettings;
 import com.flaute.photosono.config.PhotosonoProperties;
 import com.flaute.photosono.media.MediaInspector;
 import com.flaute.photosono.process.FileProcessor.Outcome;
@@ -28,9 +29,8 @@ class FileProcessorTest {
 
     @BeforeEach
     void setUp() {
-        input = temp.resolve("input");
-        properties = new PhotosonoProperties(input, temp.resolve("originals"), temp.resolve("unknown-type"),
-                temp.resolve("corrupted"), temp.resolve("invalid-size"), 100, 100, Duration.ofHours(1));
+        properties = TestSettings.under(temp);
+        input = properties.inputDir();
         processor = new FileProcessor(properties, new MediaInspector());
     }
 
@@ -39,7 +39,7 @@ class FileProcessorTest {
         Path photo = TestImages.jpeg(input.resolve("holiday/IMG_0001.JPEG"), 400, 300);
         String hash = Sha256.of(photo);
 
-        assertThat(processor.process(photo)).isEqualTo(Outcome.STORED);
+        assertThat(processor.process(photo).outcome()).isEqualTo(Outcome.STORED);
         assertThat(stored(properties.originalsDir(), hash, "jpg")).hasSameBinaryContentAs(photo);
         assertThat(photo).exists();  // input is never changed
     }
@@ -51,16 +51,16 @@ class FileProcessorTest {
         Files.createDirectories(copy.getParent());
         Files.copy(first, copy);
 
-        assertThat(processor.process(first)).isEqualTo(Outcome.STORED);
-        assertThat(processor.process(copy)).isEqualTo(Outcome.ALREADY_STORED);
-        assertThat(processor.process(first)).isEqualTo(Outcome.ALREADY_STORED);
+        assertThat(processor.process(first).outcome()).isEqualTo(Outcome.STORED);
+        assertThat(processor.process(copy).outcome()).isEqualTo(Outcome.ALREADY_STORED);
+        assertThat(processor.process(first).outcome()).isEqualTo(Outcome.ALREADY_STORED);
     }
 
     @Test
     void wronglyNamedPhotoGetsTheExtensionOfItsContent() throws IOException {
         Path png = TestImages.write(input.resolve("screenshot.jpg"), "png", 400, 300, 1);
 
-        assertThat(processor.process(png)).isEqualTo(Outcome.STORED);
+        assertThat(processor.process(png).outcome()).isEqualTo(Outcome.STORED);
         assertThat(stored(properties.originalsDir(), Sha256.of(png), "png")).exists();
     }
 
@@ -68,19 +68,18 @@ class FileProcessorTest {
     void smallPhotoGoesToInvalidSize() throws IOException {
         Path icon = TestImages.write(input.resolve("icon.png"), "png", 99, 300, 1);
 
-        assertThat(processor.process(icon)).isEqualTo(Outcome.INVALID_SIZE);
+        assertThat(processor.process(icon).outcome()).isEqualTo(Outcome.INVALID_SIZE);
         assertThat(stored(properties.invalidSizeDir(), Sha256.of(icon), "png")).exists();
         assertThat(properties.originalsDir()).doesNotExist();
     }
 
     @Test
     void zeroMinimumDisablesTheSizeCheck() throws IOException {
-        properties = new PhotosonoProperties(input, temp.resolve("originals"), temp.resolve("unknown-type"),
-                temp.resolve("corrupted"), temp.resolve("invalid-size"), 0, 0, Duration.ofHours(1));
+        properties = TestSettings.under(temp, 0, 0, Duration.ZERO);
         processor = new FileProcessor(properties, new MediaInspector());
         Path tiny = TestImages.write(input.resolve("tiny.png"), "png", 1, 1, 1);
 
-        assertThat(processor.process(tiny)).isEqualTo(Outcome.STORED);
+        assertThat(processor.process(tiny).outcome()).isEqualTo(Outcome.STORED);
     }
 
     @Test
@@ -88,7 +87,7 @@ class FileProcessorTest {
         Path photo = TestImages.jpeg(input.resolve("IMG_0002.JPG"), 400, 300);
         TestImages.truncate(photo, (int) Files.size(photo) / 2);
 
-        assertThat(processor.process(photo)).isEqualTo(Outcome.CORRUPTED);
+        assertThat(processor.process(photo).outcome()).isEqualTo(Outcome.CORRUPTED);
         assertThat(stored(properties.corruptedDir(), Sha256.of(photo), "jpg")).exists();
     }
 
@@ -97,8 +96,8 @@ class FileProcessorTest {
         Path pdf = Files.writeString(Files.createDirectories(input).resolve("Invoice.PDF"), "not really a pdf");
         Path weird = Files.writeString(input.resolve("notes.t x t"), "text");
 
-        assertThat(processor.process(pdf)).isEqualTo(Outcome.UNKNOWN_TYPE);
-        assertThat(processor.process(weird)).isEqualTo(Outcome.UNKNOWN_TYPE);
+        assertThat(processor.process(pdf).outcome()).isEqualTo(Outcome.UNKNOWN_TYPE);
+        assertThat(processor.process(weird).outcome()).isEqualTo(Outcome.UNKNOWN_TYPE);
         assertThat(stored(properties.unknownTypeDir(), Sha256.of(pdf), "pdf")).exists();
         assertThat(ShardedStore.shardDir(properties.unknownTypeDir(), Sha256.of(weird)).resolve(Sha256.of(weird)))
                 .exists();
@@ -107,20 +106,29 @@ class FileProcessorTest {
     @Test
     void fileAlreadyInARejectFolderIsNotSortedAgain() throws IOException {
         Path icon = TestImages.write(input.resolve("icon.png"), "png", 50, 50, 1);
-        assertThat(processor.process(icon)).isEqualTo(Outcome.INVALID_SIZE);
+        assertThat(processor.process(icon).outcome()).isEqualTo(Outcome.INVALID_SIZE);
 
         // Even after lowering the limit, the file stays where it was first put.
-        properties = new PhotosonoProperties(input, temp.resolve("originals"), temp.resolve("unknown-type"),
-                temp.resolve("corrupted"), temp.resolve("invalid-size"), 10, 10, Duration.ofHours(1));
+        properties = TestSettings.under(temp, 10, 10, Duration.ZERO);
         processor = new FileProcessor(properties, new MediaInspector());
 
-        assertThat(processor.process(icon)).isEqualTo(Outcome.ALREADY_STORED);
+        assertThat(processor.process(icon).outcome()).isEqualTo(Outcome.ALREADY_STORED);
         assertThat(properties.originalsDir()).doesNotExist();
     }
 
     @Test
-    void missingFileIsAnError() {
-        assertThat(processor.process(input.resolve("gone.jpg"))).isEqualTo(Outcome.ERROR);
+    void missingFileIsAnErrorWithAReadableReason() {
+        FileProcessor.Result result = processor.process(input.resolve("gone.jpg"));
+
+        assertThat(result.outcome()).isEqualTo(Outcome.ERROR);
+        assertThat(result.detail()).isEqualTo("file disappeared");
+    }
+
+    @Test
+    void rejectionsCarryTheReason() throws IOException {
+        Path icon = TestImages.write(input.resolve("icon.png"), "png", 50, 40, 1);
+
+        assertThat(processor.process(icon).detail()).isEqualTo("too small: 50x40, minimum 100x100");
     }
 
     private static Path stored(Path root, String hash, String extension) {

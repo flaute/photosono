@@ -4,16 +4,20 @@ services:
     container_name: photosono
     restart: unless-stopped
     # User and group that own the files photosono writes. Root by default; in an unprivileged
-    # Proxmox LXC set these to the owner of the output folders, e.g. PHOTOSONO_UID=1000.
+    # Proxmox LXC set these to the owner of the data folder, e.g. PHOTOSONO_UID=1000.
     user: "${PHOTOSONO_UID:-0}:${PHOTOSONO_GID:-0}"
     volumes:
-      - /mnt/usbhdd4/data/pics:/input:ro   # read-only: photosono never changes your sources
-      - /mnt/usbhdd3/data/originals:/originals
-      - /mnt/usbhdd3/data/unknown-type:/unknown-type
-      - /mnt/usbhdd3/data/corrupted:/corrupted
-      - /mnt/usbhdd3/data/invalid-size:/invalid-size
+      # Inside: input/ (you copy photos here), processed/ (handled input files, delete when you like),
+      # originals/, unknown-type/, corrupted/, invalid-size/ and photosono-report.txt.
+      - /mnt/usbhdd3/data:/data
     environment:
-      PHOTOSONO_SCAN_INTERVAL: 1h   # pause after each scan, e.g. 30m, 6h, 24h
+      PHOTOSONO_SCAN_INTERVAL: 1h   # pause after each scan, e.g. 15m, 6h
+      PHOTOSONO_MIN_FILE_AGE: 10m   # files changed more recently are left for the next scan (still copying)
       PHOTOSONO_MIN_WIDTH: 100      # smaller photos/videos go to invalid-size; 0 = no check
       PHOTOSONO_MIN_HEIGHT: 100
-      TZ: Europe/Berlin             # time zone for log timestamps
+      TZ: Europe/Berlin             # time zone for the report and log timestamps
+    logging:                        # keep Docker's own log small: at most 3 x 10 MB
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
