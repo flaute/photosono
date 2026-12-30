@@ -77,7 +77,7 @@ to `docker-compose.yaml`) to a user that may write the disk.
 
 | Variable                  | Default | Meaning |
 |---------------------------|---------|---------|
-| `PHOTOSONO_SCAN_INTERVAL` | `1h`    | pause after each run (`15m`, `6h`, …) |
+| `PHOTOSONO_SCAN_INTERVAL` | `15m`   | pause after each run (`1h`, `6h`, …) |
 | `PHOTOSONO_MIN_FILE_AGE`  | `10m`   | files changed more recently wait for the next run |
 | `PHOTOSONO_MIN_WIDTH`     | `100`   | minimum width in pixels; `0` turns the check off |
 | `PHOTOSONO_MIN_HEIGHT`    | `100`   | minimum height in pixels; `0` turns the check off |

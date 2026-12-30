@@ -14,7 +14,7 @@ services:
       #   reports/    photosono-report.txt (one line per run) and <run timestamp>-failures.txt
       - /mnt/usbhdd2-rw/data/photosono:/data
     environment:
-      PHOTOSONO_SCAN_INTERVAL: 1h   # pause after each run, e.g. 15m, 6h
+      PHOTOSONO_SCAN_INTERVAL: 15m  # pause after each run, e.g. 1h, 6h
       PHOTOSONO_MIN_FILE_AGE: 10m   # files changed more recently wait for the next run (still copying)
       PHOTOSONO_MIN_WIDTH: 100      # smaller photos/videos are failures (invalid-size); 0 = no check
       PHOTOSONO_MIN_HEIGHT: 100
