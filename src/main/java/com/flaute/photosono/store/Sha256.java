@@ -13,7 +13,9 @@ public final class Sha256 {
     private Sha256() {
     }
 
-    /** Lowercase hex SHA-256 of the file's content. */
+    /**
+     * Lowercase hex SHA-256 of the file's content.
+     */
     public static String of(Path file) throws IOException {
         MessageDigest digest = newDigest();
         try (InputStream in = Files.newInputStream(file)) {

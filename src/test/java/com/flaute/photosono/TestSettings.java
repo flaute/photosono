@@ -5,7 +5,9 @@ import com.flaute.photosono.config.PhotosonoProperties;
 import java.nio.file.Path;
 import java.time.Duration;
 
-/** Settings with the four folders under one base folder, like the Docker setup. */
+/**
+ * Settings with the four folders under one base folder, like the Docker setup.
+ */
 public final class TestSettings {
 
     private TestSettings() {

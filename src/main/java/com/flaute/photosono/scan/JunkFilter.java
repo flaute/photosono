@@ -4,7 +4,9 @@ import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Set;
 
-/** Operating-system and NAS leftovers; they are moved to failures as system files, never stored. */
+/**
+ * Operating-system and NAS leftovers; they are moved to failures as system files, never stored.
+ */
 final class JunkFilter {
 
     private static final Set<String> JUNK_FILES = Set.of(
@@ -20,7 +22,9 @@ final class JunkFilter {
     private JunkFilter() {
     }
 
-    /** Hidden files (including macOS "._" and .DS_Store files) and known thumbnail databases. */
+    /**
+     * Hidden files (including macOS "._" and .DS_Store files) and known thumbnail databases.
+     */
     static boolean isJunkFile(Path file) {
         String name = file.getFileName().toString();
         return name.startsWith(".") || JUNK_FILES.contains(name.toLowerCase(Locale.ROOT));

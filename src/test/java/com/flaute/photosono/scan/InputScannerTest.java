@@ -29,6 +29,15 @@ class InputScannerTest {
     private PhotosonoProperties properties;
     private Path input;
 
+    private static long filesIn(Path dir) throws IOException {
+        if (!Files.exists(dir)) {
+            return 0;
+        }
+        try (Stream<Path> files = Files.walk(dir)) {
+            return files.filter(Files::isRegularFile).count();
+        }
+    }
+
     @BeforeEach
     void setUp() throws IOException {
         use(TestSettings.under(temp));
@@ -46,15 +55,6 @@ class InputScannerTest {
 
     private Path runFolder(ScanReport report) {
         return properties.failuresDir().resolve(report.runName());
-    }
-
-    private static long filesIn(Path dir) throws IOException {
-        if (!Files.exists(dir)) {
-            return 0;
-        }
-        try (Stream<Path> files = Files.walk(dir)) {
-            return files.filter(Files::isRegularFile).count();
-        }
     }
 
     @Test

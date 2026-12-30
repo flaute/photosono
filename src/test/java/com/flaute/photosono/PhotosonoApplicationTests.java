@@ -19,6 +19,8 @@ class PhotosonoApplicationTests {
 
     @TempDir
     static Path temp;
+    @Autowired
+    PhotosonoProperties properties;
 
     @DynamicPropertySource
     static void folders(DynamicPropertyRegistry registry) {
@@ -27,9 +29,6 @@ class PhotosonoApplicationTests {
         }
         registry.add("photosono.scan-interval", () -> "30m");
     }
-
-    @Autowired
-    PhotosonoProperties properties;
 
     @Test
     void bindsSettings() {

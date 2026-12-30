@@ -49,14 +49,16 @@ public record PhotosonoProperties(
         }
     }
 
-    /** Every folder photosono writes to; never scanned even if it lies inside the input. */
-    public List<Path> outputDirs() {
-        return List.of(originalsDir, failuresDir, reportsDir);
-    }
-
     private static void require(Object value, String name) {
         if (value == null) {
             throw new IllegalArgumentException("photosono." + name + " must be set");
         }
+    }
+
+    /**
+     * Every folder photosono writes to; never scanned even if it lies inside the input.
+     */
+    public List<Path> outputDirs() {
+        return List.of(originalsDir, failuresDir, reportsDir);
     }
 }

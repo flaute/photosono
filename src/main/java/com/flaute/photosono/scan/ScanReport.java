@@ -24,15 +24,6 @@ public record ScanReport(ZonedDateTime startedAt, boolean inputFound, Map<Outcom
 
     private static final DateTimeFormatter RUN_NAME = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss");
 
-    /**
-     * A file that did not go to originals.
-     *
-     * @param file        path relative to the input folder
-     * @param leftInInput true if it could not be moved to failures either
-     */
-    public record Failure(String file, Outcome outcome, String reason, boolean leftInInput) {
-    }
-
     public ScanReport {
         outcomes = Map.copyOf(outcomes);
         failures = List.copyOf(failures);
@@ -42,9 +33,21 @@ public record ScanReport(ZonedDateTime startedAt, boolean inputFound, Map<Outcom
         return new ScanReport(startedAt, false, Map.of(), 0, List.of(), false, Duration.ZERO);
     }
 
-    /** "2026-12-30_10-00-00": sorts by time, and has no characters that FAT/NTFS disks refuse. */
+    /**
+     * "2026-12-30_10-00-00": sorts by time, and has no characters that FAT/NTFS disks refuse.
+     */
     public static String runName(ZonedDateTime startedAt) {
         return RUN_NAME.format(startedAt);
+    }
+
+    /**
+     * A duration as people write it: 1h, 30m, 1h30m, 4.2s.
+     */
+    public static String format(Duration duration) {
+        if (duration.toMinutes() == 0) {
+            return String.format(Locale.ROOT, "%.1fs", duration.toMillis() / 1000.0);
+        }
+        return duration.toString().substring(2).toLowerCase(Locale.ROOT);
     }
 
     public String runName() {
@@ -55,11 +58,12 @@ public record ScanReport(ZonedDateTime startedAt, boolean inputFound, Map<Outcom
         return outcomes.getOrDefault(outcome, 0);
     }
 
-    /** A duration as people write it: 1h, 30m, 1h30m, 4.2s. */
-    public static String format(Duration duration) {
-        if (duration.toMinutes() == 0) {
-            return String.format(Locale.ROOT, "%.1fs", duration.toMillis() / 1000.0);
-        }
-        return duration.toString().substring(2).toLowerCase(Locale.ROOT);
+    /**
+     * A file that did not go to originals.
+     *
+     * @param file        path relative to the input folder
+     * @param leftInInput true if it could not be moved to failures either
+     */
+    public record Failure(String file, Outcome outcome, String reason, boolean leftInInput) {
     }
 }

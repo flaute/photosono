@@ -22,22 +22,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ReportWriterTest {
 
     private static final ZonedDateTime TIME = ZonedDateTime.of(2026, 12, 30, 10, 0, 5, 0, ZoneId.of("Europe/Berlin"));
-
+    private static final List<Failure> FAILURES = List.of(
+            new Failure("phone/IMG_1.jpg", Outcome.DUPLICATE, "same content as originals/a/9/a9f3.jpg", false),
+            new Failure("phone/IMG_2.jpg", Outcome.DUPLICATE, "same content as originals/b/1/b1c4.jpg", false),
+            new Failure("cut-off.jpg", Outcome.CORRUPTED, "JPEG is cut off", false));
     @TempDir
     Path temp;
-
-    private PhotosonoProperties properties() {
-        return TestSettings.under(temp);
-    }
 
     private static ScanReport report(Map<Outcome, Integer> outcomes, int waiting, List<Failure> failures) {
         return new ScanReport(TIME, true, outcomes, waiting, failures, true, Duration.ofMillis(4200));
     }
 
-    private static final List<Failure> FAILURES = List.of(
-            new Failure("phone/IMG_1.jpg", Outcome.DUPLICATE, "same content as originals/a/9/a9f3.jpg", false),
-            new Failure("phone/IMG_2.jpg", Outcome.DUPLICATE, "same content as originals/b/1/b1c4.jpg", false),
-            new Failure("cut-off.jpg", Outcome.CORRUPTED, "JPEG is cut off", false));
+    private PhotosonoProperties properties() {
+        return TestSettings.under(temp);
+    }
 
     @Test
     void summaryCountsOriginalsAndFailuresAndNamesTheFailuresFile() {

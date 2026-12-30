@@ -54,19 +54,25 @@ public enum MediaFormat {
                 .collect(Collectors.toUnmodifiableSet());
     }
 
-    /** The normalized extension files of this format are stored with. */
-    public String extension() {
-        return extension;
-    }
-
-    /** The format for a detected file type, if it is supported. */
+    /**
+     * The format for a detected file type, if it is supported.
+     */
     public static Optional<MediaFormat> of(FileType fileType) {
         return Arrays.stream(values()).filter(f -> f.fileType == fileType).findFirst();
     }
 
-    /** The format a file extension claims, if it is one of ours (case is ignored). */
+    /**
+     * The format a file extension claims, if it is one of ours (case is ignored).
+     */
     public static Optional<MediaFormat> byExtension(String extension) {
         String lower = extension.toLowerCase(Locale.ROOT);
         return Arrays.stream(values()).filter(f -> f.knownExtensions.contains(lower)).findFirst();
+    }
+
+    /**
+     * The normalized extension files of this format are stored with.
+     */
+    public String extension() {
+        return extension;
     }
 }

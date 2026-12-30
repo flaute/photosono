@@ -1,15 +1,16 @@
 package com.flaute.photosono;
 
 import javax.imageio.ImageIO;
-import java.awt.Color;
-import java.awt.Graphics2D;
+import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 
-/** Writes small real image files for tests. */
+/**
+ * Writes small real image files for tests.
+ */
 public final class TestImages {
 
     private TestImages() {
@@ -40,7 +41,9 @@ public final class TestImages {
         return write(file, "jpg", width, height, 1);
     }
 
-    /** Keeps only the first {@code keep} bytes of the file, like an interrupted copy. */
+    /**
+     * Keeps only the first {@code keep} bytes of the file, like an interrupted copy.
+     */
     public static Path truncate(Path file, int keep) throws IOException {
         byte[] bytes = Files.readAllBytes(file);
         Files.write(file, Arrays.copyOf(bytes, keep));

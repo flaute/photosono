@@ -26,41 +26,6 @@ import java.util.Optional;
 public class FileProcessor {
 
     private static final Logger log = LoggerFactory.getLogger(FileProcessor.class);
-
-    public enum Outcome {
-        /** New unique photo or video, moved to originals. */
-        STORED("originals"),
-        /** Same content is already in originals. */
-        DUPLICATE("duplicate"),
-        UNKNOWN_TYPE("unknown-type"),
-        CORRUPTED("corrupted"),
-        INVALID_SIZE("invalid-size"),
-        /** .DS_Store, ._*, Thumbs.db and the like. */
-        SYSTEM_FILE("system-file"),
-        /** Could not be handled; moved to failures/…/error if possible, otherwise left in the input. */
-        ERROR("error");
-
-        private final String folder;
-
-        Outcome(String folder) {
-            this.folder = folder;
-        }
-
-        /** The category folder under failures/&lt;run&gt;/, also used as the label in the reports. */
-        public String folder() {
-            return folder;
-        }
-    }
-
-    /**
-     * What happened to a file.
-     *
-     * @param detail      why it failed, or null for STORED
-     * @param leftInInput true if the file could not be moved and is still in the input
-     */
-    public record Result(Outcome outcome, String detail, boolean leftInInput) {
-    }
-
     private final PhotosonoProperties properties;
     private final MediaInspector inspector;
 
@@ -70,7 +35,38 @@ public class FileProcessor {
     }
 
     /**
-     * @param relative   the file's path relative to the input folder; kept under failures
+     * {@code path}, or "name (1).ext", "name (2).ext" … if a file of that name is already there.
+     */
+    static Path freeName(Path path) {
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+            return path;
+        }
+        String name = path.getFileName().toString();
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String extension = dot > 0 ? name.substring(dot) : "";
+        for (int i = 1; ; i++) {
+            Path candidate = path.resolveSibling(base + " (" + i + ")" + extension);
+            if (!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
+                return candidate;
+            }
+        }
+    }
+
+    /**
+     * A short, readable reason for the report, e.g. "permission denied".
+     */
+    public static String describe(Exception e) {
+        return switch (e) {
+            case AccessDeniedException ignored -> "permission denied";
+            case NoSuchFileException ignored -> "file disappeared";
+            case FileSystemException fse when fse.getReason() != null -> fse.getReason();
+            default -> e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+        };
+    }
+
+    /**
+     * @param relative    the file's path relative to the input folder; kept under failures
      * @param runFailures {@code failures/<run>} for this run
      */
     public Result process(Path file, Path relative, Path runFailures) {
@@ -84,10 +80,8 @@ public class FileProcessor {
             }
 
             return switch (inspector.inspect(file)) {
-                case Inspection.Unsupported ignored ->
-                        fail(file, relative, runFailures, Outcome.UNKNOWN_TYPE, "not a photo or video");
-                case Inspection.Corrupted(var format, String reason) ->
-                        fail(file, relative, runFailures, Outcome.CORRUPTED, reason);
+                case Inspection.Unsupported ignored -> fail(file, relative, runFailures, Outcome.UNKNOWN_TYPE, "not a photo or video");
+                case Inspection.Corrupted(var format, String reason) -> fail(file, relative, runFailures, Outcome.CORRUPTED, reason);
                 case Inspection.Valid(var format, var dimensions) -> {
                     if (dimensions.isPresent() && isTooSmall(dimensions.get())) {
                         yield fail(file, relative, runFailures, Outcome.INVALID_SIZE, "too small: "
@@ -138,30 +132,47 @@ public class FileProcessor {
         return dimensions.width() < properties.minWidth() || dimensions.height() < properties.minHeight();
     }
 
-    /** {@code path}, or "name (1).ext", "name (2).ext" … if a file of that name is already there. */
-    static Path freeName(Path path) {
-        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
-            return path;
+    public enum Outcome {
+        /**
+         * New unique photo or video, moved to originals.
+         */
+        STORED("originals"),
+        /**
+         * Same content is already in originals.
+         */
+        DUPLICATE("duplicate"),
+        UNKNOWN_TYPE("unknown-type"),
+        CORRUPTED("corrupted"),
+        INVALID_SIZE("invalid-size"),
+        /**
+         * .DS_Store, ._*, Thumbs.db and the like.
+         */
+        SYSTEM_FILE("system-file"),
+        /**
+         * Could not be handled; moved to failures/…/error if possible, otherwise left in the input.
+         */
+        ERROR("error");
+
+        private final String folder;
+
+        Outcome(String folder) {
+            this.folder = folder;
         }
-        String name = path.getFileName().toString();
-        int dot = name.lastIndexOf('.');
-        String base = dot > 0 ? name.substring(0, dot) : name;
-        String extension = dot > 0 ? name.substring(dot) : "";
-        for (int i = 1; ; i++) {
-            Path candidate = path.resolveSibling(base + " (" + i + ")" + extension);
-            if (!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
-                return candidate;
-            }
+
+        /**
+         * The category folder under failures/&lt;run&gt;/, also used as the label in the reports.
+         */
+        public String folder() {
+            return folder;
         }
     }
 
-    /** A short, readable reason for the report, e.g. "permission denied". */
-    public static String describe(Exception e) {
-        return switch (e) {
-            case AccessDeniedException ignored -> "permission denied";
-            case NoSuchFileException ignored -> "file disappeared";
-            case FileSystemException fse when fse.getReason() != null -> fse.getReason();
-            default -> e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-        };
+    /**
+     * What happened to a file.
+     *
+     * @param detail      why it failed, or null for STORED
+     * @param leftInInput true if the file could not be moved and is still in the input
+     */
+    public record Result(Outcome outcome, String detail, boolean leftInInput) {
     }
 }

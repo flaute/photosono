@@ -72,7 +72,9 @@ public final class JpegIntegrity {
         }
     }
 
-    /** Buffered, unsynchronized byte reader: image data is scanned one byte at a time. */
+    /**
+     * Buffered, unsynchronized byte reader: image data is scanned one byte at a time.
+     */
     private static final class Reader implements AutoCloseable {
         private final InputStream in;
         private final byte[] buffer = new byte[64 * 1024];
@@ -95,7 +97,9 @@ public final class JpegIntegrity {
             return buffer[position++] & 0xFF;
         }
 
-        /** Skips n bytes; false if the file ends first. */
+        /**
+         * Skips n bytes; false if the file ends first.
+         */
         boolean skip(long n) throws IOException {
             long buffered = Math.min(n, limit - position);
             position += (int) buffered;

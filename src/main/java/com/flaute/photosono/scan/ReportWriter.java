@@ -36,7 +36,19 @@ public class ReportWriter {
         this.properties = properties;
     }
 
-    /** Writes the reports; does nothing if the input folder was missing (the disk is probably not mounted). */
+    private static String plural(int count, String word) {
+        return count + " " + word + (count == 1 ? "" : "s");
+    }
+
+    private static void writeAtomically(Path file, List<String> lines) throws IOException {
+        Path temp = file.resolveSibling("." + file.getFileName() + ".tmp");
+        Files.write(temp, lines, StandardCharsets.UTF_8);
+        Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    /**
+     * Writes the reports; does nothing if the input folder was missing (the disk is probably not mounted).
+     */
     public void write(ScanReport report) throws IOException {
         if (!report.inputFound()) {
             return;
@@ -93,15 +105,5 @@ public class ReportWriter {
             lines.add(String.format("%-13s %s  -  %s", f.outcome().folder(), f.file(), f.reason()));
         }
         return lines;
-    }
-
-    private static String plural(int count, String word) {
-        return count + " " + word + (count == 1 ? "" : "s");
-    }
-
-    private static void writeAtomically(Path file, List<String> lines) throws IOException {
-        Path temp = file.resolveSibling("." + file.getFileName() + ".tmp");
-        Files.write(temp, lines, StandardCharsets.UTF_8);
-        Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
     }
 }

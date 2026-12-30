@@ -25,7 +25,9 @@ public final class ShardedStore {
         return root.resolve(hash.substring(0, 1)).resolve(hash.substring(1, 2));
     }
 
-    /** The stored file with this hash, whatever its extension. */
+    /**
+     * The stored file with this hash, whatever its extension.
+     */
     public static Optional<Path> find(Path root, String hash) throws IOException {
         Path dir = shardDir(root, hash);
         if (!Files.isDirectory(dir)) {
