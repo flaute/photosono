@@ -22,9 +22,13 @@ Create `input/` once yourself. If it is missing (disk not mounted), photosono do
 
 ## What happens to a file in `input/`
 
+A run only touches `input/` once nothing in it (no file, temp file or folder) has changed for
+`PHOTOSONO_MIN_FILE_AGE` (10 min). Until then the copy is taken to be still running and everything
+stays where it is, so a long `rsync` or `cp` into `input/` is never disturbed. When it has
+finished, the next run after 10 quiet minutes handles everything.
+
 | Situation | Goes to |
 |---|---|
-| Changed in the last `PHOTOSONO_MIN_FILE_AGE` (10 min), may still be copying | stays, handled next run |
 | New photo or video | `originals/a/9/<hash>.<ext>` |
 | Same content already in `originals` | `failures/<run>/duplicate/…` |
 | Not a photo or video | `failures/<run>/unknown-type/…` |
@@ -78,7 +82,7 @@ to `docker-compose.yaml`) to a user that may write the disk.
 | Variable                  | Default | Meaning |
 |---------------------------|---------|---------|
 | `PHOTOSONO_SCAN_INTERVAL` | `15m`   | pause after each run (`1h`, `6h`, …) |
-| `PHOTOSONO_MIN_FILE_AGE`  | `10m`   | files changed more recently wait for the next run |
+| `PHOTOSONO_MIN_FILE_AGE`  | `10m`   | how long `input/` must be quiet before a run touches it |
 | `PHOTOSONO_MIN_WIDTH`     | `100`   | minimum width in pixels; `0` turns the check off |
 | `PHOTOSONO_MIN_HEIGHT`    | `100`   | minimum height in pixels; `0` turns the check off |
 | `PHOTOSONO_INPUT_DIR`, `PHOTOSONO_ORIGINALS_DIR`, `PHOTOSONO_FAILURES_DIR`, `PHOTOSONO_REPORTS_DIR` | under `/data` | the four folders |

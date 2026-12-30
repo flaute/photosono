@@ -134,6 +134,22 @@ class InputScannerTest {
     }
 
     @Test
+    void nothingIsTouchedWhileACopyIsStillRunningElsewhereInTheInput() throws Exception {
+        use(TestSettings.under(temp, 100, 100, Duration.ofSeconds(2)));
+        Path done = TestImages.write(input.resolve("2019/done.jpg"), "jpg", 400, 300, 1);
+        Thread.sleep(2500);  // done.jpg is now settled on its own
+        Path justCreated = Files.createDirectories(input.resolve("2020"));  // like rsync, still copying
+
+        ScanReport report = scanner().scan();
+
+        assertThat(report.count(Outcome.STORED)).isZero();
+        assertThat(report.waiting()).isEqualTo(1);
+        assertThat(done).exists();
+        assertThat(justCreated).exists();
+        assertThat(properties.originalsDir()).doesNotExist();
+    }
+
+    @Test
     void filesInNasThumbnailFoldersAreSystemFiles() throws IOException {
         TestImages.write(input.resolve("@eaDir/real.jpg/SYNOPHOTO_THUMB_XL.jpg"), "jpg", 400, 300, 2);
 

@@ -51,10 +51,19 @@ public class InputScanner {
             return ScanReport.inputMissing(startedAt);
         }
 
+        long start = System.nanoTime();
+        Instant settledBefore = Instant.now().minus(properties.minFileAge());
+        Activity activity = activity(input);
+        if (activity.lastChange().isAfter(settledBefore)) {
+            log.info("Input changed {} ago (a copy is probably still running); {} files left for a later run",
+                    ScanReport.format(Duration.between(activity.lastChange(), Instant.now())), activity.files());
+            return new ScanReport(startedAt, true, Map.of(), activity.files(), List.of(), true,
+                    Duration.ofNanos(System.nanoTime() - start));
+        }
+
         Path runFailures = properties.failuresDir().resolve(ScanReport.runName(startedAt));
         log.info("Run {} started on {}", ScanReport.runName(startedAt), input);
-        long start = System.nanoTime();
-        Visitor visitor = new Visitor(input, runFailures, Instant.now().minus(properties.minFileAge()));
+        Visitor visitor = new Visitor(input, runFailures, settledBefore);
         try {
             Files.walkFileTree(input, visitor);
         } catch (IOException | RuntimeException e) {
@@ -71,6 +80,73 @@ public class InputScanner {
         return report;
     }
 
+    private record Activity(Instant lastChange, int files) {
+    }
+
+    /**
+     * The latest change anywhere in the input (files, hidden temp files and folders) and the number of
+     * files. A copy tool like rsync keeps changing something until it is done, so as long as the input
+     * as a whole has not been quiet for min-file-age, nothing in it is touched: moving files or
+     * removing folders under a running copy makes it fail.
+     */
+    private Activity activity(Path input) {
+        List<Path> outputDirs = absoluteOutputDirs();
+        Instant[] lastChange = {Instant.EPOCH};
+        int[] files = {0};
+        try {
+            Files.walkFileTree(input, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                    if (!dir.equals(input) && outputDirs.contains(dir)) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    note(dir, attrs);
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                    note(file, attrs);
+                    if (attrs.isRegularFile()) {
+                        files[0]++;
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFileFailed(Path file, IOException e) {
+                    return FileVisitResult.CONTINUE;  // reported by the run itself
+                }
+
+                private void note(Path path, BasicFileAttributes attrs) {
+                    Instant changed = changeTime(path, attrs);
+                    if (changed.isAfter(lastChange[0])) {
+                        lastChange[0] = changed;
+                    }
+                }
+            });
+        } catch (IOException e) {
+            log.warn("Could not check the input for recent changes: {}", e.toString());
+        }
+        return new Activity(lastChange[0], files[0]);
+    }
+
+    private List<Path> absoluteOutputDirs() {
+        return properties.outputDirs().stream().map(p -> p.toAbsolutePath().normalize()).toList();
+    }
+
+    /**
+     * When something last wrote to a file or folder. The change time (ctime) is used where available:
+     * unlike the modified time, copy tools cannot set it to the past.
+     */
+    private static Instant changeTime(Path path, BasicFileAttributes attrs) {
+        try {
+            return ((FileTime) Files.getAttribute(path, "unix:ctime", LinkOption.NOFOLLOW_LINKS)).toInstant();
+        } catch (UnsupportedOperationException | IllegalArgumentException | IOException e) {
+            return attrs.lastModifiedTime().toInstant();  // no change time on this file system
+        }
+    }
+
     private final class Visitor extends SimpleFileVisitor<Path> {
         private final Path root;
         private final Path runFailures;
@@ -85,7 +161,7 @@ public class InputScanner {
             this.root = root;
             this.runFailures = runFailures;
             this.settledBefore = settledBefore;
-            this.outputDirs = properties.outputDirs().stream().map(p -> p.toAbsolutePath().normalize()).toList();
+            this.outputDirs = absoluteOutputDirs();
         }
 
         @Override
@@ -146,17 +222,10 @@ public class InputScanner {
         }
 
         /**
-         * Files are settled when nothing has written to them for min-file-age. The change time (ctime)
-         * is used where available: unlike the modified time, copy tools cannot set it to the past.
+         * Checked again per file: something may have arrived after the run started.
          */
         private boolean isSettled(Path path, BasicFileAttributes attrs) {
-            Instant lastChange = attrs.lastModifiedTime().toInstant();
-            try {
-                lastChange = ((FileTime) Files.getAttribute(path, "unix:ctime", LinkOption.NOFOLLOW_LINKS)).toInstant();
-            } catch (UnsupportedOperationException | IllegalArgumentException | IOException ignored) {
-                // no change time on this file system: the modified time has to do
-            }
-            return !lastChange.isAfter(settledBefore);
+            return !changeTime(path, attrs).isAfter(settledBefore);
         }
 
         private void deleteIfEmptyAndSettled(Path dir) {
