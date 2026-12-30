@@ -83,5 +83,17 @@ to `docker-compose.yaml`) to a user that may write the disk.
 | `PHOTOSONO_MIN_HEIGHT`    | `100`   | minimum height in pixels; `0` turns the check off |
 | `PHOTOSONO_INPUT_DIR`, `PHOTOSONO_ORIGINALS_DIR`, `PHOTOSONO_FAILURES_DIR`, `PHOTOSONO_REPORTS_DIR` | under `/data` | the four folders |
 
+### Updating the installation on Proxmox
+
+photosono runs in LXC container 102 from a clone in `/opt/photosono`. To update it to the latest
+version, run this on the Proxmox host:
+
+```sh
+pct exec 102 -- sh -c 'cd /opt/photosono && git pull && docker compose up -d --build'
+```
+
+It pulls the latest code and rebuilds the image. If anything changed, the photosono container is
+restarted, which also starts a run right away.
+
 Without Docker (Java 25): `mvn package`, then `java -jar target/photosono-0.0.1-SNAPSHOT.jar`
 (uses `./data/...` by default).
