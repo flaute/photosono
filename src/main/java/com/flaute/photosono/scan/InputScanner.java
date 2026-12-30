@@ -9,7 +9,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.nio.file.DirectoryStream;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -86,8 +85,8 @@ public class InputScanner {
     /**
      * The latest change anywhere in the input (files, hidden temp files and folders) and the number of
      * files. A copy tool like rsync keeps changing something until it is done, so as long as the input
-     * as a whole has not been quiet for min-file-age, nothing in it is touched: moving files or
-     * removing folders under a running copy makes it fail.
+     * as a whole has not been quiet for min-file-age, nothing in it is touched: moving files under a
+     * running copy makes it fail.
      */
     private Activity activity(Path input) {
         List<Path> outputDirs = absoluteOutputDirs();
@@ -204,12 +203,14 @@ public class InputScanner {
             return FileVisitResult.CONTINUE;
         }
 
+        /**
+         * Emptied folders stay in the input: a copy started during this run may be about to write into
+         * them, and rsync stops with an error if one disappears.
+         */
         @Override
         public FileVisitResult postVisitDirectory(Path dir, IOException e) {
             if (e != null) {
                 log.error("Error while reading folder {}: {}", dir, e.toString());
-            } else if (!dir.equals(root)) {
-                deleteIfEmptyAndSettled(dir);
             }
             return FileVisitResult.CONTINUE;
         }
@@ -226,23 +227,6 @@ public class InputScanner {
          */
         private boolean isSettled(Path path, BasicFileAttributes attrs) {
             return !changeTime(path, attrs).isAfter(settledBefore);
-        }
-
-        private void deleteIfEmptyAndSettled(Path dir) {
-            try {
-                if (!isSettled(dir, Files.readAttributes(dir, BasicFileAttributes.class))) {
-                    return;  // something was just added or removed; look again next run
-                }
-                try (DirectoryStream<Path> entries = Files.newDirectoryStream(dir)) {
-                    if (entries.iterator().hasNext()) {
-                        return;
-                    }
-                }
-                Files.delete(dir);
-                log.debug("Removed empty folder {}", dir);
-            } catch (IOException e) {
-                log.debug("Could not remove folder {}: {}", dir, e.toString());
-            }
         }
     }
 }

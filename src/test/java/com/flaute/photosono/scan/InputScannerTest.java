@@ -108,15 +108,16 @@ class InputScannerTest {
     }
 
     @Test
-    void emptiedFoldersAreRemovedOnALaterRun() throws IOException {
+    void emptyFoldersStayInTheInputForACopyThatMayNeedThem() throws IOException {
         TestImages.write(input.resolve("2019/summer/a.jpg"), "jpg", 400, 300, 1);
+        Path createdByACopy = Files.createDirectories(input.resolve("2020"));  // rsync creates all folders first
         InputScanner scanner = scanner();
 
-        scanner.scan();
-        scanner.scan();
+        assertThat(scanner.scan().count(Outcome.STORED)).isEqualTo(1);
         scanner.scan();
 
-        assertThat(input).exists().isEmptyDirectory();
+        assertThat(input.resolve("2019/summer")).isEmptyDirectory();
+        assertThat(createdByACopy).isEmptyDirectory();
     }
 
     @Test

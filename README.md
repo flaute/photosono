@@ -44,7 +44,8 @@ NEF, ARW, ORF, RAF, RW2, PEF, SRW), MP4/M4V/3GP, MOV, AVI.
 
 Stored photos get the permissions `644`, so other apps (e.g. Immich) can read them however they were copied in.
 
-Empty subfolders of `input/` are removed on a later run.
+Emptied subfolders stay in `input/`, because a copy that has just started may still need them. Delete them
+yourself whenever nothing is being copied.
 
 ## Reports
 
