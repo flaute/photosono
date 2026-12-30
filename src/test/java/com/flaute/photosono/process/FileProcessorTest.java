@@ -57,7 +57,7 @@ class FileProcessorTest {
     }
 
     @Test
-    void duplicateGoesToFailuresKeepingItsPathAndNamesTheOriginal() throws IOException {
+    void duplicateIsDeletedAndNamesTheOriginal() throws IOException {
         Path first = TestImages.jpeg(input.resolve("a/IMG_0001.jpg"), 400, 300);
         Path copy = input.resolve("b/IMG_0001 copy.JPG");
         Files.createDirectories(copy.getParent());
@@ -68,10 +68,30 @@ class FileProcessorTest {
         Result result = process(copy);
 
         assertThat(result.outcome()).isEqualTo(Outcome.DUPLICATE);
-        assertThat(result.detail()).isEqualTo("same content as " + Path.of("originals", hash.substring(0, 1),
-                hash.substring(1, 2), hash + ".jpg"));
-        assertThat(run.resolve("duplicate/b/IMG_0001 copy.JPG")).exists();
+        assertThat(result.detail()).isEqualTo("deleted, same content as " + Path.of("originals",
+                hash.substring(0, 1), hash.substring(1, 2), hash + ".jpg"));
+        assertThat(result.leftInInput()).isFalse();
         assertThat(copy).doesNotExist();
+        assertThat(run).doesNotExist();
+    }
+
+    @Test
+    void duplicateIsKeptIfTheStoredCopyIsDamaged() throws IOException {
+        Path first = TestImages.jpeg(input.resolve("IMG_0001.jpg"), 400, 300);
+        byte[] content = Files.readAllBytes(first);
+        String hash = Sha256.of(first);
+        process(first);
+        Path stored = ShardedStore.shardDir(properties.originalsDir(), hash).resolve(hash + ".jpg");
+        byte[] damaged = content.clone();
+        damaged[damaged.length / 2] ^= 0x01;  // a flipped bit on the disk
+        Files.write(stored, damaged);
+        Path again = Files.write(input.resolve("IMG_0001.jpg"), content);
+
+        Result result = process(again);
+
+        assertThat(result.outcome()).isEqualTo(Outcome.ERROR);
+        assertThat(result.detail()).contains("content differs");
+        assertThat(run.resolve("error/IMG_0001.jpg")).hasBinaryContent(content);
     }
 
     @Test

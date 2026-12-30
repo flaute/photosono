@@ -19,8 +19,8 @@ import java.nio.file.Path;
 import java.util.Optional;
 
 /**
- * Moves one input file to where it belongs: a new unique photo or video to originals, anything
- * else to {@code failures/<run>/<category>/<original path>}.
+ * Moves one input file to where it belongs: a new unique photo or video to originals, a duplicate
+ * of a stored file is deleted, anything else goes to {@code failures/<run>/<category>/<original path>}.
  */
 @Component
 public class FileProcessor {
@@ -75,8 +75,7 @@ public class FileProcessor {
 
             Optional<Path> existing = ShardedStore.find(properties.originalsDir(), hash);
             if (existing.isPresent()) {
-                return fail(file, relative, runFailures, Outcome.DUPLICATE,
-                        "same content as " + describeStored(existing.get()));
+                return deleteDuplicate(file, relative, runFailures, existing.get());
             }
 
             return switch (inspector.inspect(file)) {
@@ -100,6 +99,28 @@ public class FileProcessor {
     }
 
     /**
+     * Deletes a file whose content is already in originals. It is compared byte for byte first: if
+     * the stored copy has been damaged on the disk, the incoming file may be the only good one left,
+     * so it goes to failures/…/error instead.
+     */
+    private Result deleteDuplicate(Path file, Path relative, Path runFailures, Path stored) throws IOException {
+        String original = describeStored(stored);
+        if (Files.mismatch(file, stored) != -1) {
+            return fail(file, relative, runFailures, Outcome.ERROR, "same hash as " + original
+                    + ", but that file's content differs (damaged?); check it");
+        }
+        try {
+            Files.delete(file);
+        } catch (IOException e) {
+            log.error("Could not delete duplicate {}: {}", relative, e.toString());
+            return new Result(Outcome.ERROR, "duplicate of " + original + "; could not be deleted ("
+                    + describe(e) + "), left in input", true);
+        }
+        log.debug("duplicate deleted: {} (same content as {})", relative, original);
+        return new Result(Outcome.DUPLICATE, "deleted, same content as " + original, false);
+    }
+
+    /**
      * Moves a file to {@code failures/<run>/<category>/<relative path>}. If even that fails, the
      * file stays in the input and the result is an ERROR saying so.
      */
@@ -108,7 +129,7 @@ public class FileProcessor {
             Path target = freeName(runFailures.resolve(outcome.folder()).resolve(relative.toString()));
             Files.createDirectories(target.getParent());
             Files.move(file, target);
-            if (outcome == Outcome.SYSTEM_FILE || outcome == Outcome.DUPLICATE) {
+            if (outcome == Outcome.SYSTEM_FILE) {
                 log.debug("{}: {} ({})", outcome.folder(), relative, reason);
             } else {
                 log.warn("{}: {} ({})", outcome.folder(), relative, reason);
@@ -138,7 +159,7 @@ public class FileProcessor {
          */
         STORED("originals"),
         /**
-         * Same content is already in originals.
+         * Same content is already in originals; the file is deleted, not moved to failures.
          */
         DUPLICATE("duplicate"),
         UNKNOWN_TYPE("unknown-type"),

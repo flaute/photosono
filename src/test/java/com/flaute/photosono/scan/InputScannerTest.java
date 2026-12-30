@@ -75,9 +75,7 @@ class InputScannerTest {
                 Outcome.INVALID_SIZE, Outcome.UNKNOWN_TYPE, Outcome.CORRUPTED, Outcome.SYSTEM_FILE);
 
         Path run = runFolder(report);
-        // which of the two identical files comes first depends on the file system's listing order
-        assertThat(Files.exists(run.resolve("duplicate/a duplicate.JPG")) ^ Files.exists(run.resolve("duplicate/2019/a.jpg")))
-                .isTrue();
+        assertThat(run.resolve("duplicate")).doesNotExist();  // duplicates are deleted
         assertThat(run.resolve("invalid-size/deep/er/small.gif")).exists();
         assertThat(run.resolve("unknown-type/deep/notes.txt")).exists();
         assertThat(run.resolve("corrupted/deep/broken.jpg")).exists();

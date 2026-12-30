@@ -99,7 +99,7 @@ public class ReportWriter {
         List<String> lines = new ArrayList<>();
         lines.add("photosono run " + TIME.format(r.startedAt()) + ": " + plural(r.failures().size(), "failure"));
         lines.add("Moved to " + properties.failuresDir().getFileName() + "/" + r.runName()
-                + "/<category>/<path below>, except where it says \"left in input\".");
+                + "/<category>/<path below>, except duplicates (deleted) and where it says \"left in input\".");
         lines.add("");
         for (Failure f : r.failures()) {
             lines.add(String.format("%-13s %s  -  %s", f.outcome().folder(), f.file(), f.reason()));

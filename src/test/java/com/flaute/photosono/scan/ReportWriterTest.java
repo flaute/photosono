@@ -59,7 +59,7 @@ class ReportWriterTest {
 
         assertThat(new ReportWriter(properties()).failuresList(r)).containsExactly(
                 "photosono run 2026-12-30 10:00:05: 3 failures",
-                "Moved to failures/2026-12-30_10-00-05/<category>/<path below>, except where it says \"left in input\".",
+                "Moved to failures/2026-12-30_10-00-05/<category>/<path below>, except duplicates (deleted) and where it says \"left in input\".",
                 "",
                 "duplicate     phone/IMG_1.jpg  -  same content as originals/a/9/a9f3.jpg",
                 "duplicate     phone/IMG_2.jpg  -  same content as originals/b/1/b1c4.jpg",

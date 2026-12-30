@@ -12,8 +12,8 @@ All in one folder on usbhdd2 (`/mnt/usbhdd2-rw/data/photosono`, mounted as `/dat
 input/                                  you copy files here (any subfolders)
 originals/a/9/a9f3….jpg                 one copy of every unique photo or video
 failures/2026-12-30_10-00-00/           one folder per run that had failures
-    duplicate/phone/IMG_0001.jpg        ...sorted by reason, original path and name kept
-    unknown-type/  corrupted/  invalid-size/  system-file/  error/
+    corrupted/phone/IMG_0001.jpg        ...sorted by reason, original path and name kept
+    unknown-type/  invalid-size/  system-file/  error/
 reports/photosono-report.txt            one line per run
 reports/2026-12-30_10-00-00-failures.txt   every failure of that run, with the reason
 ```
@@ -30,7 +30,7 @@ finished, the next run after 10 quiet minutes handles everything.
 | Situation | Goes to |
 |---|---|
 | New photo or video | `originals/a/9/<hash>.<ext>` |
-| Same content already in `originals` | `failures/<run>/duplicate/…` |
+| Same content already in `originals` (compared byte for byte) | deleted, listed in the failures report |
 | Not a photo or video | `failures/<run>/unknown-type/…` |
 | Photo/video that can't be read or is cut off | `failures/<run>/corrupted/…` |
 | Smaller than min width × min height | `failures/<run>/invalid-size/…` |
@@ -59,12 +59,12 @@ Empty subfolders of `input/` are removed on a later run.
 
 ```
 photosono run 2026-12-30 10:00:00: 6 failures
-Moved to failures/2026-12-30_10-00-00/<category>/<path below>, except where it says "left in input".
+Moved to failures/2026-12-30_10-00-00/<category>/<path below>, except duplicates (deleted) and where it says "left in input".
 
 invalid-size  icon.png  -  too small: 32x32, minimum 100x100
 system-file   phone-backup/.DS_Store  -  system file
 unknown-type  phone-backup/notes.txt  -  not a photo or video
-duplicate     phone-backup/IMG_9761.HEIC  -  same content as originals/3/d/3da7….heic
+duplicate     phone-backup/IMG_9761.HEIC  -  deleted, same content as originals/3/d/3da7….heic
 corrupted     cut-off.jpg  -  JPEG is cut off (no end-of-image marker)
 ```
 
