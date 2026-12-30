@@ -12,35 +12,53 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.FileSystemException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.util.regex.Pattern;
+import java.util.Optional;
 
-/** Hashes one input file, works out where it belongs and copies it there. */
+/**
+ * Moves one input file to where it belongs: a new unique photo or video to originals, anything
+ * else to {@code failures/<run>/<category>/<original path>}.
+ */
 @Component
 public class FileProcessor {
 
     private static final Logger log = LoggerFactory.getLogger(FileProcessor.class);
 
-    /** Extensions kept for unknown-type files; anything stranger is dropped. */
-    private static final Pattern SAFE_EXTENSION = Pattern.compile("[a-z0-9]{1,10}");
-
     public enum Outcome {
-        /** New unique photo or video, copied to originals. */
-        STORED,
-        /** Same content was already stored by an earlier file or scan. */
-        ALREADY_STORED,
-        UNKNOWN_TYPE,
-        CORRUPTED,
-        INVALID_SIZE,
-        ERROR
+        /** New unique photo or video, moved to originals. */
+        STORED("originals"),
+        /** Same content is already in originals. */
+        DUPLICATE("duplicate"),
+        UNKNOWN_TYPE("unknown-type"),
+        CORRUPTED("corrupted"),
+        INVALID_SIZE("invalid-size"),
+        /** .DS_Store, ._*, Thumbs.db and the like. */
+        SYSTEM_FILE("system-file"),
+        /** Could not be handled; moved to failures/…/error if possible, otherwise left in the input. */
+        ERROR("error");
+
+        private final String folder;
+
+        Outcome(String folder) {
+            this.folder = folder;
+        }
+
+        /** The category folder under failures/&lt;run&gt;/, also used as the label in the reports. */
+        public String folder() {
+            return folder;
+        }
     }
 
-    /** What happened to a file; {@code detail} explains rejections and errors, otherwise null. */
-    public record Result(Outcome outcome, String detail) {
-        static Result of(Outcome outcome) {
-            return new Result(outcome, null);
-        }
+    /**
+     * What happened to a file.
+     *
+     * @param detail      why it failed, or null for STORED
+     * @param leftInInput true if the file could not be moved and is still in the input
+     */
+    public record Result(Outcome outcome, String detail, boolean leftInInput) {
     }
 
     private final PhotosonoProperties properties;
@@ -51,40 +69,89 @@ public class FileProcessor {
         this.inspector = inspector;
     }
 
-    public Result process(Path file) {
+    /**
+     * @param relative   the file's path relative to the input folder; kept under failures
+     * @param runFailures {@code failures/<run>} for this run
+     */
+    public Result process(Path file, Path relative, Path runFailures) {
         try {
             String hash = Sha256.of(file);
 
-            // Checked before inspecting: on rescans almost every file is already stored,
-            // and this keeps a file where it was first put even if the size limits change.
-            for (Path dir : properties.storeDirs()) {
-                if (ShardedStore.contains(dir, hash)) {
-                    log.debug("Already stored: {} ({})", file, hash);
-                    return Result.of(Outcome.ALREADY_STORED);
-                }
+            Optional<Path> existing = ShardedStore.find(properties.originalsDir(), hash);
+            if (existing.isPresent()) {
+                return fail(file, relative, runFailures, Outcome.DUPLICATE,
+                        "same content as " + describeStored(existing.get()));
             }
 
             return switch (inspector.inspect(file)) {
-                case Inspection.Unsupported(String extension) -> {
-                    String kept = SAFE_EXTENSION.matcher(extension).matches() ? extension : "";
-                    yield store(file, hash, kept, properties.unknownTypeDir(), Outcome.UNKNOWN_TYPE,
-                            "not a photo or video");
-                }
+                case Inspection.Unsupported ignored ->
+                        fail(file, relative, runFailures, Outcome.UNKNOWN_TYPE, "not a photo or video");
                 case Inspection.Corrupted(var format, String reason) ->
-                        store(file, hash, format.extension(), properties.corruptedDir(), Outcome.CORRUPTED, reason);
+                        fail(file, relative, runFailures, Outcome.CORRUPTED, reason);
                 case Inspection.Valid(var format, var dimensions) -> {
                     if (dimensions.isPresent() && isTooSmall(dimensions.get())) {
-                        yield store(file, hash, format.extension(), properties.invalidSizeDir(), Outcome.INVALID_SIZE,
-                                "too small: " + dimensions.get() + ", minimum " + properties.minWidth() + "x"
-                                        + properties.minHeight());
+                        yield fail(file, relative, runFailures, Outcome.INVALID_SIZE, "too small: "
+                                + dimensions.get() + ", minimum " + properties.minWidth() + "x" + properties.minHeight());
                     }
-                    yield store(file, hash, format.extension(), properties.originalsDir(), Outcome.STORED, null);
+                    Path stored = ShardedStore.moveIn(file, properties.originalsDir(), hash, format.extension());
+                    log.info("Stored {} -> {}", relative, stored);
+                    yield new Result(Outcome.STORED, null, false);
                 }
             };
         } catch (IOException | RuntimeException e) {
             log.error("Could not process {}: {}", file, e.toString());
             log.debug("Details", e);
-            return new Result(Outcome.ERROR, describe(e));
+            return fail(file, relative, runFailures, Outcome.ERROR, describe(e));
+        }
+    }
+
+    /**
+     * Moves a file to {@code failures/<run>/<category>/<relative path>}. If even that fails, the
+     * file stays in the input and the result is an ERROR saying so.
+     */
+    public Result fail(Path file, Path relative, Path runFailures, Outcome outcome, String reason) {
+        try {
+            Path target = freeName(runFailures.resolve(outcome.folder()).resolve(relative.toString()));
+            Files.createDirectories(target.getParent());
+            Files.move(file, target);
+            if (outcome == Outcome.SYSTEM_FILE || outcome == Outcome.DUPLICATE) {
+                log.debug("{}: {} ({})", outcome.folder(), relative, reason);
+            } else {
+                log.warn("{}: {} ({})", outcome.folder(), relative, reason);
+            }
+            return new Result(outcome, reason, false);
+        } catch (IOException | RuntimeException e) {
+            String why = outcome == Outcome.ERROR ? reason : outcome.folder() + ", " + reason;
+            log.error("Could not move {} to {}: {}", relative, runFailures, e.toString());
+            return new Result(Outcome.ERROR, why + "; could not be moved (" + describe(e) + "), left in input",
+                    true);
+        }
+    }
+
+    private String describeStored(Path stored) {
+        Path parent = properties.originalsDir().toAbsolutePath().getParent();
+        Path absolute = stored.toAbsolutePath();
+        return parent == null ? absolute.toString() : parent.relativize(absolute).toString();
+    }
+
+    private boolean isTooSmall(Inspection.Dimensions dimensions) {
+        return dimensions.width() < properties.minWidth() || dimensions.height() < properties.minHeight();
+    }
+
+    /** {@code path}, or "name (1).ext", "name (2).ext" … if a file of that name is already there. */
+    static Path freeName(Path path) {
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+            return path;
+        }
+        String name = path.getFileName().toString();
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String extension = dot > 0 ? name.substring(dot) : "";
+        for (int i = 1; ; i++) {
+            Path candidate = path.resolveSibling(base + " (" + i + ")" + extension);
+            if (!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
+                return candidate;
+            }
         }
     }
 
@@ -96,25 +163,5 @@ public class FileProcessor {
             case FileSystemException fse when fse.getReason() != null -> fse.getReason();
             default -> e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
         };
-    }
-
-    private boolean isTooSmall(Inspection.Dimensions dimensions) {
-        return dimensions.width() < properties.minWidth() || dimensions.height() < properties.minHeight();
-    }
-
-    private Result store(Path file, String hash, String extension, Path root, Outcome outcome, String reason)
-            throws IOException {
-        if (ShardedStore.store(file, root, hash, extension) == ShardedStore.Result.ALREADY_PRESENT) {
-            return Result.of(Outcome.ALREADY_STORED);
-        }
-        Path target = ShardedStore.shardDir(root, hash);
-        if (outcome == Outcome.CORRUPTED) {
-            log.warn("Corrupted {} -> {}: {}", file, target, reason);
-        } else if (reason != null) {
-            log.info("Rejected {} -> {}: {}", file, target, reason);
-        } else {
-            log.info("Stored {} -> {}", file, target);
-        }
-        return new Result(outcome, reason);
     }
 }

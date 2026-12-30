@@ -22,10 +22,9 @@ class PhotosonoApplicationTests {
 
     @DynamicPropertySource
     static void folders(DynamicPropertyRegistry registry) {
-        for (String dir : new String[]{"input", "processed", "originals", "unknown-type", "corrupted", "invalid-size"}) {
+        for (String dir : new String[]{"input", "originals", "failures", "reports"}) {
             registry.add("photosono." + dir + "-dir", () -> temp.resolve(dir).toString());
         }
-        registry.add("photosono.report-file", () -> temp.resolve("photosono-report.txt").toString());
         registry.add("photosono.scan-interval", () -> "30m");
     }
 
@@ -45,13 +44,13 @@ class PhotosonoApplicationTests {
     void rejectsInvalidSettings() {
         Path p = Path.of("x");
         Duration h = Duration.ofHours(1);
-        assertThatThrownBy(() -> new PhotosonoProperties(p, p, p, p, p, p, p, 100, 100, Duration.ZERO, h))
+        assertThatThrownBy(() -> new PhotosonoProperties(p, p, p, p, 100, 100, Duration.ZERO, h))
                 .hasMessageContaining("scan-interval");
-        assertThatThrownBy(() -> new PhotosonoProperties(p, p, p, p, p, p, p, -1, 100, h, h))
+        assertThatThrownBy(() -> new PhotosonoProperties(p, p, p, p, -1, 100, h, h))
                 .hasMessageContaining("min-width");
-        assertThatThrownBy(() -> new PhotosonoProperties(p, p, p, p, p, p, p, 100, 100, h, h.negated()))
+        assertThatThrownBy(() -> new PhotosonoProperties(p, p, p, p, 100, 100, h, h.negated()))
                 .hasMessageContaining("min-file-age");
-        assertThatThrownBy(() -> new PhotosonoProperties(null, p, p, p, p, p, p, 100, 100, h, h))
+        assertThatThrownBy(() -> new PhotosonoProperties(null, p, p, p, 100, 100, h, h))
                 .hasMessageContaining("input-dir");
     }
 }

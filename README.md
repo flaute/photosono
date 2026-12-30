@@ -1,64 +1,71 @@
 # photosono
 
-Copy photos and videos into an `input` folder whenever you like. photosono picks them up on its
-next scan and keeps one copy of every unique file in `originals`, named by the SHA-256 hash of its
-content. Then it moves each handled input file to `processed`, where you can check it and delete it.
-A short report says what happened.
+Copy photos and videos into `input/` whenever you like. On each run photosono moves every file out
+of `input/`: unique photos and videos go to `originals/`, named by the SHA-256 hash of their
+content. Everything else goes to `failures/`, sorted by run and reason. `reports/` says what happened.
 
 ## Folders
 
-All in one data folder (`/mnt/usbhdd3/data`, mounted as `/data` in the container):
+All in one folder on usbhdd2 (`/mnt/usbhdd2-rw/data/photosono`, mounted as `/data` in the container):
 
-| Folder / file            | What's in it |
-|--------------------------|--------------|
-| `input/`                 | You copy photos here, in any subfolders. It empties as files are handled. |
-| `processed/`             | Every handled input file, with its original name and subfolders. Delete when you like. |
-| `originals/a/9/a9f3….jpg`| One copy of every unique photo or video. |
-| `invalid-size/`          | Photos/videos smaller than min width × min height. |
-| `corrupted/`             | Photos/videos that can't be read or are cut off. |
-| `unknown-type/`          | Anything else (original extension kept). |
-| `photosono-report.txt`   | One line per scan, plus one line per problem file. |
+```
+input/                                  you copy files here (any subfolders)
+originals/a/9/a9f3….jpg                 one copy of every unique photo or video
+failures/2026-12-30_10-00-00/           one folder per run that had failures
+    duplicate/phone/IMG_0001.jpg        ...sorted by reason, original path and name kept
+    unknown-type/  corrupted/  invalid-size/  system-file/  error/
+reports/photosono-report.txt            one line per run
+reports/2026-12-30_10-00-00-failures.txt   every failure of that run, with the reason
+```
 
-Create `input/` yourself once. If it is missing (disk not mounted), photosono writes nothing and
-notes it in the report.
+Create `input/` once yourself. If it is missing (disk not mounted), photosono does nothing at all.
 
 ## What happens to a file in `input/`
 
-1. **Still being copied?** If it changed in the last `PHOTOSONO_MIN_FILE_AGE` (10 minutes), it is
-   left for the next scan.
-2. **Already stored?** If the same content is already in `originals` or one of the reject folders,
-   it counts as a duplicate and nothing is copied.
-3. **Otherwise** its type is detected from the content, not the name, and it is copied to
-   `originals` or one of the reject folders. Extensions are normalized: `.JPG`, `.jpeg` → `.jpg`,
-   `.HEIC` → `.heic`, `.tiff` → `.tif`, `.m4v`/`.3gp` → `.mp4`.
-4. **Then** the input file is moved to `processed/` (`name (1).jpg` if that name is taken).
-   Files that failed (e.g. permission denied) stay in `input/` and are retried next scan.
+| Situation | Goes to |
+|---|---|
+| Changed in the last `PHOTOSONO_MIN_FILE_AGE` (10 min), may still be copying | stays, handled next run |
+| New photo or video | `originals/a/9/<hash>.<ext>` |
+| Same content already in `originals` | `failures/<run>/duplicate/…` |
+| Not a photo or video | `failures/<run>/unknown-type/…` |
+| Photo/video that can't be read or is cut off | `failures/<run>/corrupted/…` |
+| Smaller than min width × min height | `failures/<run>/invalid-size/…` |
+| `._*`, `.DS_Store`, `Thumbs.db`, files in `@eaDir`, hidden folders … | `failures/<run>/system-file/…` |
+| Any other problem (e.g. permission denied) | `failures/<run>/error/…`, or left in `input/` if it can't even be moved |
 
-System files (`._*`, `.DS_Store`, `Thumbs.db` …) are moved to `processed/` without being stored.
-Folders like `@eaDir` and `#recycle` are left alone. Empty subfolders of `input/` are removed on a
-later scan.
-
+The type is detected from the content, not the name. Extensions in `originals` are normalized:
+`.JPG`, `.jpeg` → `.jpg`, `.HEIC` → `.heic`, `.tiff` → `.tif`, `.m4v`/`.3gp` → `.mp4`.
 Supported: JPEG, PNG, GIF, BMP, WebP, HEIC/HEIF, AVIF, TIFF, camera RAW (DNG, CR2, CR3, CRW,
 NEF, ARW, ORF, RAF, RW2, PEF, SRW), MP4/M4V/3GP, MOV, AVI.
 
-Copies are written to a hidden `.part` file and renamed when complete, so an interrupted copy never
-leaves a broken file in `originals`.
+Empty subfolders of `input/` are removed on a later run.
 
-## Report
+## Reports
+
+`reports/photosono-report.txt` (newest 1000 lines kept):
 
 ```
-2026-12-29 17:00  63 files: 60 new, 2 duplicates, 1 unknown type, 0 corrupted, 0 too small, 0 errors (0.4s)
-    unknown type  phone-backup/notes.txt: not a photo or video
-2026-12-29 18:00  1 file: 0 new, 0 duplicates, 0 unknown type, 1 corrupted, 0 too small, 0 errors (0.1s)
-    corrupted     cut-off.jpg: JPEG is cut off (no end-of-image marker)
-2026-12-29 19:00  0 files: 0 new, 0 duplicates, 0 unknown type, 0 corrupted, 0 too small, 0 errors (0.0s)
+2026-12-30 10:00:00  60 to originals, 6 failures: 2 duplicates, 1 unknown type, 1 corrupted, 1 too small, 1 system file, 0 errors -> 2026-12-30_10-00-00-failures.txt (0.4s)
+2026-12-30 11:00:00  0 to originals, 0 failures (0.0s)
 ```
 
-At most 20 problem lines per scan are listed. Only the newest 1000 lines are kept.
+`reports/2026-12-30_10-00-00-failures.txt`:
+
+```
+photosono run 2026-12-30 10:00:00: 6 failures
+Moved to failures/2026-12-30_10-00-00/<category>/<path below>, except where it says "left in input".
+
+invalid-size  icon.png  -  too small: 32x32, minimum 100x100
+system-file   phone-backup/.DS_Store  -  system file
+unknown-type  phone-backup/notes.txt  -  not a photo or video
+duplicate     phone-backup/IMG_9761.HEIC  -  same content as originals/3/d/3da7….heic
+corrupted     cut-off.jpg  -  JPEG is cut off (no end-of-image marker)
+```
 
 ## Running
 
-photosono scans once at startup and again `PHOTOSONO_SCAN_INTERVAL` after each scan has finished.
+photosono runs once at startup and again `PHOTOSONO_SCAN_INTERVAL` after each run has finished.
+`docker compose restart` starts a run right away.
 
 ```sh
 docker compose up -d --build
@@ -66,15 +73,15 @@ docker compose logs -f
 ```
 
 In an unprivileged Proxmox LXC, set `PHOTOSONO_UID`/`PHOTOSONO_GID` (e.g. in a `.env` file next
-to `docker-compose.yaml`) to the owner of the data folder.
+to `docker-compose.yaml`) to a user that may write the disk.
 
 | Variable                  | Default | Meaning |
 |---------------------------|---------|---------|
-| `PHOTOSONO_SCAN_INTERVAL` | `1h`    | pause after each scan (`15m`, `6h`, …) |
-| `PHOTOSONO_MIN_FILE_AGE`  | `10m`   | files changed more recently wait for the next scan |
+| `PHOTOSONO_SCAN_INTERVAL` | `1h`    | pause after each run (`15m`, `6h`, …) |
+| `PHOTOSONO_MIN_FILE_AGE`  | `10m`   | files changed more recently wait for the next run |
 | `PHOTOSONO_MIN_WIDTH`     | `100`   | minimum width in pixels; `0` turns the check off |
 | `PHOTOSONO_MIN_HEIGHT`    | `100`   | minimum height in pixels; `0` turns the check off |
-| `PHOTOSONO_INPUT_DIR`, `…_PROCESSED_DIR`, `…_ORIGINALS_DIR`, `…_UNKNOWN_TYPE_DIR`, `…_CORRUPTED_DIR`, `…_INVALID_SIZE_DIR`, `PHOTOSONO_REPORT_FILE` | under `/data` | where each folder is |
+| `PHOTOSONO_INPUT_DIR`, `PHOTOSONO_ORIGINALS_DIR`, `PHOTOSONO_FAILURES_DIR`, `PHOTOSONO_REPORTS_DIR` | under `/data` | the four folders |
 
 Without Docker (Java 25): `mvn package`, then `java -jar target/photosono-0.0.1-SNAPSHOT.jar`
 (uses `./data/...` by default).

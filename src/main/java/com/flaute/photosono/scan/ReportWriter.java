@@ -2,7 +2,7 @@ package com.flaute.photosono.scan;
 
 import com.flaute.photosono.config.PhotosonoProperties;
 import com.flaute.photosono.process.FileProcessor.Outcome;
-import com.flaute.photosono.scan.ScanReport.Problem;
+import com.flaute.photosono.scan.ScanReport.Failure;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -13,22 +13,22 @@ import java.nio.file.StandardCopyOption;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 /**
- * Appends a short block per scan to the report file:
- * <pre>
- * 2026-12-29 17:00  12 files: 9 new, 2 duplicates, 0 unknown type, 1 corrupted, 0 too small, 0 errors (4.2s)
- *     corrupted     holiday/IMG_0003.JPG: JPEG is cut off (no end-of-image marker)
- * </pre>
- * Only the newest {@value #MAX_LINES} lines are kept.
+ * Writes the reports of a run into the reports folder:
+ * <ul>
+ *     <li>{@code photosono-report.txt}: one line per run with the counts (newest {@value #MAX_LINES} kept)</li>
+ *     <li>{@code <run>-failures.txt}: every file of that run that did not go to originals, with the reason</li>
+ * </ul>
  */
 @Component
 public class ReportWriter {
 
+    static final String SUMMARY_FILE = "photosono-report.txt";
     static final int MAX_LINES = 1000;
-    static final int MAX_PROBLEMS_PER_SCAN = 20;
 
-    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final PhotosonoProperties properties;
 
@@ -36,52 +36,61 @@ public class ReportWriter {
         this.properties = properties;
     }
 
+    /** Writes the reports; does nothing if the input folder was missing (the disk is probably not mounted). */
     public void write(ScanReport report) throws IOException {
-        Path file = properties.reportFile().toAbsolutePath();
-        List<String> lines = new ArrayList<>();
-        if (Files.exists(file)) {
-            lines.addAll(Files.readAllLines(file, StandardCharsets.UTF_8));
+        if (!report.inputFound()) {
+            return;
         }
-        lines.addAll(format(report));
-        List<String> kept = keepNewest(lines);
+        Path dir = properties.reportsDir();
+        Files.createDirectories(dir);
 
-        Files.createDirectories(file.getParent());
-        Path temp = file.resolveSibling("." + file.getFileName() + ".tmp");
-        Files.write(temp, kept, StandardCharsets.UTF_8);
-        Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+        Optional<String> failuresFile = Optional.empty();
+        if (!report.failures().isEmpty()) {
+            String name = report.runName() + "-failures.txt";
+            writeAtomically(dir.resolve(name), failuresList(report));
+            failuresFile = Optional.of(name);
+        }
+
+        Path summary = dir.resolve(SUMMARY_FILE);
+        List<String> lines = new ArrayList<>();
+        if (Files.exists(summary)) {
+            lines.addAll(Files.readAllLines(summary, StandardCharsets.UTF_8));
+        }
+        lines.add(summaryLine(report, failuresFile));
+        writeAtomically(summary, lines.subList(Math.max(0, lines.size() - MAX_LINES), lines.size()));
     }
 
-    List<String> format(ScanReport r) {
-        String time = TIME.format(r.startedAt());
-        if (!r.inputFound()) {
-            return List.of(time + "  input folder " + properties.inputDir() + " not found - is the disk mounted?");
+    String summaryLine(ScanReport r, Optional<String> failuresFile) {
+        int failures = r.failures().size();
+        StringBuilder line = new StringBuilder(TIME.format(r.startedAt())).append("  ")
+                .append(r.count(Outcome.STORED)).append(" to originals, ")
+                .append(plural(failures, "failure"));
+        if (failures > 0) {
+            line.append(": ")
+                    .append(plural(r.count(Outcome.DUPLICATE), "duplicate")).append(", ")
+                    .append(r.count(Outcome.UNKNOWN_TYPE)).append(" unknown type, ")
+                    .append(r.count(Outcome.CORRUPTED)).append(" corrupted, ")
+                    .append(r.count(Outcome.INVALID_SIZE)).append(" too small, ")
+                    .append(plural(r.count(Outcome.SYSTEM_FILE), "system file")).append(", ")
+                    .append(plural(r.count(Outcome.ERROR), "error"));
+            failuresFile.ifPresent(name -> line.append(" -> ").append(name));
         }
-
-        StringBuilder head = new StringBuilder(time).append("  ")
-                .append(r.total()).append(r.total() == 1 ? " file: " : " files: ")
-                .append(r.count(Outcome.STORED)).append(" new, ")
-                .append(plural(r.count(Outcome.ALREADY_STORED), "duplicate")).append(", ")
-                .append(r.count(Outcome.UNKNOWN_TYPE)).append(" unknown type, ")
-                .append(r.count(Outcome.CORRUPTED)).append(" corrupted, ")
-                .append(r.count(Outcome.INVALID_SIZE)).append(" too small, ")
-                .append(plural(r.count(Outcome.ERROR), "error"));
         if (r.waiting() > 0) {
-            head.append("; ").append(r.waiting()).append(" still being copied, handled next scan");
+            line.append("; ").append(r.waiting()).append(" still being copied, handled next run");
         }
-        if (r.junk() > 0) {
-            head.append("; ").append(plural(r.junk(), "system file")).append(" (.DS_Store etc.) moved to processed");
-        }
-        head.append(" (").append(ScanReport.format(r.duration()));
-        head.append(r.completed() ? ")" : ", stopped early)");
+        line.append(" (").append(ScanReport.format(r.duration()));
+        line.append(r.completed() ? ")" : ", stopped early)");
+        return line.toString();
+    }
 
+    List<String> failuresList(ScanReport r) {
         List<String> lines = new ArrayList<>();
-        lines.add(head.toString());
-        List<Problem> problems = r.problems();
-        for (Problem p : problems.subList(0, Math.min(problems.size(), MAX_PROBLEMS_PER_SCAN))) {
-            lines.add(String.format("    %-13s %s: %s", label(p.outcome()), p.file(), p.reason()));
-        }
-        if (problems.size() > MAX_PROBLEMS_PER_SCAN) {
-            lines.add("    ... and " + (problems.size() - MAX_PROBLEMS_PER_SCAN) + " more (see docker logs)");
+        lines.add("photosono run " + TIME.format(r.startedAt()) + ": " + plural(r.failures().size(), "failure"));
+        lines.add("Moved to " + properties.failuresDir().getFileName() + "/" + r.runName()
+                + "/<category>/<path below>, except where it says \"left in input\".");
+        lines.add("");
+        for (Failure f : r.failures()) {
+            lines.add(String.format("%-13s %s  -  %s", f.outcome().folder(), f.file(), f.reason()));
         }
         return lines;
     }
@@ -90,23 +99,9 @@ public class ReportWriter {
         return count + " " + word + (count == 1 ? "" : "s");
     }
 
-    private static String label(Outcome outcome) {
-        return switch (outcome) {
-            case UNKNOWN_TYPE -> "unknown type";
-            case CORRUPTED -> "corrupted";
-            case INVALID_SIZE -> "too small";
-            case ERROR -> "error";
-            case STORED -> "new";
-            case ALREADY_STORED -> "duplicate";
-        };
-    }
-
-    /** The last MAX_LINES lines, starting at a scan's first line rather than in the middle of its list. */
-    static List<String> keepNewest(List<String> lines) {
-        int from = Math.max(0, lines.size() - MAX_LINES);
-        while (from > 0 && from < lines.size() && lines.get(from).startsWith(" ")) {
-            from++;
-        }
-        return lines.subList(from, lines.size());
+    private static void writeAtomically(Path file, List<String> lines) throws IOException {
+        Path temp = file.resolveSibling("." + file.getFileName() + ".tmp");
+        Files.write(temp, lines, StandardCharsets.UTF_8);
+        Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
     }
 }

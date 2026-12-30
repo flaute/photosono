@@ -5,7 +5,7 @@ import com.flaute.photosono.config.PhotosonoProperties;
 import java.nio.file.Path;
 import java.time.Duration;
 
-/** Settings with every folder under one base folder, like the Docker setup. */
+/** Settings with the four folders under one base folder, like the Docker setup. */
 public final class TestSettings {
 
     private TestSettings() {
@@ -16,8 +16,7 @@ public final class TestSettings {
     }
 
     public static PhotosonoProperties under(Path base, int minWidth, int minHeight, Duration minFileAge) {
-        return new PhotosonoProperties(base.resolve("input"), base.resolve("processed"), base.resolve("originals"),
-                base.resolve("unknown-type"), base.resolve("corrupted"), base.resolve("invalid-size"),
-                base.resolve("photosono-report.txt"), minWidth, minHeight, Duration.ofHours(1), minFileAge);
+        return new PhotosonoProperties(base.resolve("input"), base.resolve("originals"), base.resolve("failures"),
+                base.resolve("reports"), minWidth, minHeight, Duration.ofHours(1), minFileAge);
     }
 }

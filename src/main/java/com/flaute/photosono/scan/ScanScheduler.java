@@ -46,7 +46,7 @@ public class ScanScheduler implements SchedulingConfigurer {
         try {
             reportWriter.write(report);
         } catch (IOException | RuntimeException e) {
-            log.error("Could not write the report {}: {}", properties.reportFile(), e.toString());
+            log.error("Could not write the reports to {}: {}", properties.reportsDir(), e.toString());
         }
     }
 }

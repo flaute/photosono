@@ -4,7 +4,7 @@ import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Set;
 
-/** Operating-system and NAS leftovers that are skipped without being counted as photos. */
+/** Operating-system and NAS leftovers; they are moved to failures as system files, never stored. */
 final class JunkFilter {
 
     private static final Set<String> JUNK_FILES = Set.of(
@@ -26,13 +26,24 @@ final class JunkFilter {
         return name.startsWith(".") || JUNK_FILES.contains(name.toLowerCase(Locale.ROOT));
     }
 
-    /** Hidden folders (.Trashes, .thumbnails, …) and known recycle bin / thumbnail folders. */
-    static boolean isJunkDir(Path dir) {
-        Path fileName = dir.getFileName();
-        if (fileName == null) {
+    /**
+     * True if the file, given relative to the input folder, is junk itself or lies in a hidden
+     * folder (.Trashes, .thumbnails, …) or a known recycle bin / thumbnail folder (@eaDir, …).
+     */
+    static boolean isJunk(Path relative) {
+        if (isJunkFile(relative)) {
+            return true;
+        }
+        Path parent = relative.getParent();
+        if (parent == null) {
             return false;
         }
-        String name = fileName.toString();
-        return name.startsWith(".") || JUNK_DIRS.contains(name.toLowerCase(Locale.ROOT));
+        for (Path part : parent) {
+            String name = part.toString();
+            if (name.startsWith(".") || JUNK_DIRS.contains(name.toLowerCase(Locale.ROOT))) {
+                return true;
+            }
+        }
+        return false;
     }
 }

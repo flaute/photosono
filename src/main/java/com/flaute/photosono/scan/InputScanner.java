@@ -3,7 +3,7 @@ package com.flaute.photosono.scan;
 import com.flaute.photosono.config.PhotosonoProperties;
 import com.flaute.photosono.process.FileProcessor;
 import com.flaute.photosono.process.FileProcessor.Outcome;
-import com.flaute.photosono.scan.ScanReport.Problem;
+import com.flaute.photosono.scan.ScanReport.Failure;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -20,15 +20,15 @@ import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Walks the input folder once: hands every settled file to the {@link FileProcessor}, then moves
- * it to the processed folder (keeping its name and subfolders) so the input empties out.
- * Files that fail stay in the input and are retried on the next scan.
+ * One run over the input folder: every settled file is moved either to originals or to
+ * {@code failures/<run>/<category>/<original path>}, so the input empties out.
  */
 @Component
 public class InputScanner {
@@ -44,52 +44,54 @@ public class InputScanner {
     }
 
     public synchronized ScanReport scan() {
-        ZonedDateTime startedAt = ZonedDateTime.now();
+        ZonedDateTime startedAt = ZonedDateTime.now().truncatedTo(ChronoUnit.SECONDS);
         Path input = properties.inputDir().toAbsolutePath().normalize();
         if (!Files.isDirectory(input)) {
-            log.warn("Input folder {} does not exist; is the disk mounted? Nothing scanned.", input);
+            log.warn("Input folder {} does not exist; is the disk mounted? Nothing done.", input);
             return ScanReport.inputMissing(startedAt);
         }
 
-        log.info("Scan of {} started", input);
+        Path runFailures = properties.failuresDir().resolve(ScanReport.runName(startedAt));
+        log.info("Run {} started on {}", ScanReport.runName(startedAt), input);
         long start = System.nanoTime();
-        Visitor visitor = new Visitor(input, Instant.now().minus(properties.minFileAge()));
+        Visitor visitor = new Visitor(input, runFailures, Instant.now().minus(properties.minFileAge()));
         try {
             Files.walkFileTree(input, visitor);
         } catch (IOException | RuntimeException e) {
-            log.error("Scan of {} stopped early: {}", input, e.toString());
+            log.error("Run stopped early: {}", e.toString());
             visitor.completed = false;
         }
 
-        ScanReport report = new ScanReport(startedAt, true, visitor.outcomes, visitor.waiting, visitor.junk,
-                visitor.problems, visitor.completed, Duration.ofNanos(System.nanoTime() - start));
-        logSummary(report);
+        ScanReport report = new ScanReport(startedAt, true, visitor.outcomes, visitor.waiting, visitor.failures,
+                visitor.completed, Duration.ofNanos(System.nanoTime() - start));
+        log.info("Run {} {} in {}: {} to originals, {} failures, {} still being copied",
+                ScanReport.runName(startedAt), report.completed() ? "finished" : "stopped early",
+                ScanReport.format(report.duration()), report.count(Outcome.STORED), report.failures().size(),
+                report.waiting());
         return report;
     }
 
     private final class Visitor extends SimpleFileVisitor<Path> {
         private final Path root;
+        private final Path runFailures;
         private final Instant settledBefore;
         private final List<Path> outputDirs;
         private final Map<Outcome, Integer> outcomes = new EnumMap<>(Outcome.class);
-        private final List<Problem> problems = new ArrayList<>();
+        private final List<Failure> failures = new ArrayList<>();
         private int waiting;
-        private int junk;
         private boolean completed = true;
 
-        Visitor(Path root, Instant settledBefore) {
+        Visitor(Path root, Path runFailures, Instant settledBefore) {
             this.root = root;
+            this.runFailures = runFailures;
             this.settledBefore = settledBefore;
             this.outputDirs = properties.outputDirs().stream().map(p -> p.toAbsolutePath().normalize()).toList();
         }
 
         @Override
         public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-            if (dir.equals(root)) {
-                return FileVisitResult.CONTINUE;
-            }
-            if (outputDirs.contains(dir) || JunkFilter.isJunkDir(dir)) {
-                log.debug("Skipping folder {}", dir);
+            if (!dir.equals(root) && outputDirs.contains(dir)) {
+                log.debug("Skipping output folder inside the input: {}", dir);
                 return FileVisitResult.SKIP_SUBTREE;
             }
             return FileVisitResult.CONTINUE;
@@ -98,7 +100,7 @@ public class InputScanner {
         @Override
         public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
             if (Thread.currentThread().isInterrupted()) {
-                log.info("Scan interrupted (shutting down)");
+                log.info("Run interrupted (shutting down)");
                 completed = false;
                 return FileVisitResult.TERMINATE;
             }
@@ -106,40 +108,23 @@ public class InputScanner {
                 return FileVisitResult.CONTINUE;
             }
             if (!isSettled(file, attrs)) {
-                log.debug("Still changing, left for the next scan: {}", file);
+                log.debug("Still changing, left for the next run: {}", file);
                 waiting++;
                 return FileVisitResult.CONTINUE;
             }
-            if (JunkFilter.isJunkFile(file)) {
-                if (moveToProcessed(file) == null) {
-                    junk++;
-                }
-                return FileVisitResult.CONTINUE;
-            }
 
-            FileProcessor.Result result = processor.process(file);
-            Outcome outcome = result.outcome();
-            String reason = result.detail();
-            if (outcome != Outcome.ERROR) {
-                String moveError = moveToProcessed(file);
-                if (moveError != null) {
-                    // The content is safely stored; the next scan will find it already stored and retry the move.
-                    outcome = Outcome.ERROR;
-                    reason = "handled, but could not be moved to processed: " + moveError;
-                }
-            }
-            outcomes.merge(outcome, 1, Integer::sum);
-            if (outcome != Outcome.STORED && outcome != Outcome.ALREADY_STORED) {
-                problems.add(new Problem(root.relativize(file).toString(), outcome, reason));
-            }
+            Path relative = root.relativize(file);
+            FileProcessor.Result result = JunkFilter.isJunk(relative)
+                    ? processor.fail(file, relative, runFailures, Outcome.SYSTEM_FILE, "system file")
+                    : processor.process(file, relative, runFailures);
+            record(relative, result.outcome(), result.detail(), result.leftInInput());
             return FileVisitResult.CONTINUE;
         }
 
         @Override
         public FileVisitResult visitFileFailed(Path file, IOException e) {
             log.error("Cannot read {}: {}", file, e.toString());
-            outcomes.merge(Outcome.ERROR, 1, Integer::sum);
-            problems.add(new Problem(root.relativize(file).toString(), Outcome.ERROR, FileProcessor.describe(e)));
+            record(root.relativize(file), Outcome.ERROR, FileProcessor.describe(e) + ", left in input", true);
             return FileVisitResult.CONTINUE;
         }
 
@@ -151,6 +136,13 @@ public class InputScanner {
                 deleteIfEmptyAndSettled(dir);
             }
             return FileVisitResult.CONTINUE;
+        }
+
+        private void record(Path relative, Outcome outcome, String detail, boolean leftInInput) {
+            outcomes.merge(outcome, 1, Integer::sum);
+            if (outcome != Outcome.STORED) {
+                failures.add(new Failure(relative.toString(), outcome, detail, leftInInput));
+            }
         }
 
         /**
@@ -167,24 +159,10 @@ public class InputScanner {
             return !lastChange.isAfter(settledBefore);
         }
 
-        /** Moves an input file to the processed folder; returns null on success, else the reason. */
-        private String moveToProcessed(Path file) {
-            try {
-                Path target = freeName(properties.processedDir().resolve(root.relativize(file).toString()));
-                Files.createDirectories(target.getParent());
-                Files.move(file, target);
-                log.debug("Moved {} -> {}", file, target);
-                return null;
-            } catch (IOException e) {
-                log.error("Could not move {} to {}: {}", file, properties.processedDir(), e.toString());
-                return FileProcessor.describe(e);
-            }
-        }
-
         private void deleteIfEmptyAndSettled(Path dir) {
             try {
                 if (!isSettled(dir, Files.readAttributes(dir, BasicFileAttributes.class))) {
-                    return;  // something was just added or removed; look again next scan
+                    return;  // something was just added or removed; look again next run
                 }
                 try (DirectoryStream<Path> entries = Files.newDirectoryStream(dir)) {
                     if (entries.iterator().hasNext()) {
@@ -197,30 +175,5 @@ public class InputScanner {
                 log.debug("Could not remove folder {}: {}", dir, e.toString());
             }
         }
-    }
-
-    /** {@code path}, or "name (1).ext", "name (2).ext" … if a file of that name is already there. */
-    static Path freeName(Path path) {
-        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
-            return path;
-        }
-        String name = path.getFileName().toString();
-        int dot = name.lastIndexOf('.');
-        String base = dot > 0 ? name.substring(0, dot) : name;
-        String extension = dot > 0 ? name.substring(dot) : "";
-        for (int i = 1; ; i++) {
-            Path candidate = path.resolveSibling(base + " (" + i + ")" + extension);
-            if (!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
-                return candidate;
-            }
-        }
-    }
-
-    private static void logSummary(ScanReport r) {
-        log.info("Scan {} in {}: {} files | new: {} | already stored: {} | unknown type: {} | corrupted: {} "
-                        + "| too small: {} | errors: {} | still copying: {}",
-                r.completed() ? "finished" : "stopped early", ScanReport.format(r.duration()), r.total(),
-                r.count(Outcome.STORED), r.count(Outcome.ALREADY_STORED), r.count(Outcome.UNKNOWN_TYPE),
-                r.count(Outcome.CORRUPTED), r.count(Outcome.INVALID_SIZE), r.count(Outcome.ERROR), r.waiting());
     }
 }
