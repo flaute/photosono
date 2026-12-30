@@ -42,6 +42,8 @@ The type is detected from the content, not the name. Extensions in `originals` a
 Supported: JPEG, PNG, GIF, BMP, WebP, HEIC/HEIF, AVIF, TIFF, camera RAW (DNG, CR2, CR3, CRW,
 NEF, ARW, ORF, RAF, RW2, PEF, SRW), MP4/M4V/3GP, MOV, AVI.
 
+Stored photos get the permissions `644`, so other apps (e.g. Immich) can read them however they were copied in.
+
 Empty subfolders of `input/` are removed on a later run.
 
 ## Reports

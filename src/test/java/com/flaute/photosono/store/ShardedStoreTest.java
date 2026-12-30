@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,6 +38,19 @@ class ShardedStoreTest {
         assertThat(stored).hasContent("photo");
         assertThat(Files.getLastModifiedTime(stored)).isEqualTo(modified);
         assertThat(source).doesNotExist();
+    }
+
+    @Test
+    void storedFileIsReadableForEveryone() throws IOException {
+        Path root = temp.resolve("originals");
+        for (String permissions : new String[]{"rw-------", "rwxr-xr-x"}) {
+            Path source = Files.writeString(temp.resolve("IMG.JPG"), permissions);
+            Files.setPosixFilePermissions(source, PosixFilePermissions.fromString(permissions));
+
+            Path stored = ShardedStore.moveIn(source, root, Sha256.of(source), "jpg");
+
+            assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(stored))).isEqualTo("rw-r--r--");
+        }
     }
 
     @Test
