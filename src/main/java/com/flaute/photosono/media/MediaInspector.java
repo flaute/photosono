@@ -24,10 +24,13 @@ import org.springframework.stereotype.Component;
 import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
  * Finds out what a file really is from its content (not its name), whether it can be read,
@@ -35,6 +38,9 @@ import java.util.Optional;
  */
 @Component
 public class MediaInspector {
+
+    private static final Pattern MP4_BRAND = Pattern.compile("mp4.|iso.|avc1|3g..|M4V.");
+    private static final int MAX_FTYP_BYTES = 256;
 
     static Optional<Dimensions> dimensions(MediaFormat format, Metadata metadata) {
         return switch (format) {
@@ -49,7 +55,9 @@ public class MediaInspector {
             case HEIF, AVIF ->
                     read(metadata, ExifSubIFDDirectory.class, ExifDirectoryBase.TAG_EXIF_IMAGE_WIDTH, ExifDirectoryBase.TAG_EXIF_IMAGE_HEIGHT)
                             .or(() -> read(metadata, HeifDirectory.class, HeifDirectory.TAG_IMAGE_WIDTH, HeifDirectory.TAG_IMAGE_HEIGHT));
-            case MP4 -> read(metadata, Mp4VideoDirectory.class, Mp4VideoDirectory.TAG_WIDTH, Mp4VideoDirectory.TAG_HEIGHT);
+            // MP4s recognised by isMp4() were read by the library as QuickTime.
+            case MP4 -> read(metadata, Mp4VideoDirectory.class, Mp4VideoDirectory.TAG_WIDTH, Mp4VideoDirectory.TAG_HEIGHT)
+                    .or(() -> dimensions(MediaFormat.MOV, metadata));
             case MOV -> read(metadata, QuickTimeVideoDirectory.class, QuickTimeVideoDirectory.TAG_WIDTH, QuickTimeVideoDirectory.TAG_HEIGHT);
             case AVI -> read(metadata, AviDirectory.class, AviDirectory.TAG_WIDTH, AviDirectory.TAG_HEIGHT);
             case DNG, CR2, CR3, CRW, NEF, ARW, ORF, RAF, RW2, PEF, SRW -> Optional.empty();
@@ -77,6 +85,29 @@ public class MediaInspector {
         return Optional.ofNullable(best);
     }
 
+    /**
+     * Whether the brands at the start of the file (its {@code ftyp} box) say MP4 or 3GP. The library
+     * reports every main brand it does not know (e.g. mp4v, FACE, 3gp7) as QuickTime.
+     */
+    private static boolean isMp4(Path file) throws IOException {
+        byte[] start;
+        try (InputStream in = Files.newInputStream(file)) {
+            start = in.readNBytes(MAX_FTYP_BYTES);
+        }
+        String text = new String(start, StandardCharsets.ISO_8859_1);
+        if (start.length < 16 || !text.startsWith("ftyp", 4) || text.startsWith("qt  ", 8)) {
+            return false;
+        }
+        int end = Math.min(ByteBuffer.wrap(start).getInt(), start.length);
+        // 4 bytes each: the main brand, a version number, then the compatible brands
+        for (int i = 8; i + 4 <= end; i += 4) {
+            if (i != 12 && MP4_BRAND.matcher(text.substring(i, i + 4)).matches()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static String extensionOf(String fileName) {
         int dot = fileName.lastIndexOf('.');
         return dot <= 0 ? "" : fileName.substring(dot + 1).toLowerCase(Locale.ROOT);
@@ -95,12 +126,17 @@ public class MediaInspector {
             detected = FileTypeDetector.detectFileType(in, fileName);
         }
 
+        if (detected == FileType.QuickTime && isMp4(file)) {
+            detected = FileType.Mp4;
+        }
+
         Optional<MediaFormat> format = MediaFormat.of(detected);
         if (format.isEmpty()) {
+            FileType unsupported = detected;
             // Named like a photo/video but the content is not recognisable: damaged, not foreign.
             return MediaFormat.byExtension(extension)
                     .<Inspection>map(claimed -> new Inspection.Corrupted(claimed,
-                            "content is not " + claimed.name() + " (detected: " + detected + ")"))
+                            "content is not " + claimed.name() + " (detected: " + unsupported + ")"))
                     .orElseGet(() -> new Inspection.Unsupported(extension));
         }
 

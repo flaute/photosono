@@ -8,6 +8,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
@@ -76,6 +78,26 @@ class MediaInspectorTest {
 
         assertThat(inspector.inspect(file)).isInstanceOfSatisfying(Inspection.Corrupted.class,
                 c -> assertThat(c.format()).isEqualTo(MediaFormat.MOV));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "mp4v, mp4vmp42isom, MP4",
+            "FACE, isomavc1FACE, MP4",
+            "3gp7, 3gp7isom,     MP4",
+            "mp42, mp42isom,     MP4",
+            "'qt  ', 'qt  ',     MOV",
+            "'qt  ', 'qt  mp42', MOV",
+            "ABCD, ABCD,         MOV"})
+    void videoBrandsDecideBetweenMp4AndMov(String brand, String compatible, MediaFormat expected) throws IOException {
+        byte[] brands = (brand + "\0\0\0\0" + compatible).getBytes(StandardCharsets.ISO_8859_1);
+        ByteBuffer video = ByteBuffer.allocate(8 + brands.length + 8);
+        video.putInt(8 + brands.length).put("ftyp".getBytes(StandardCharsets.ISO_8859_1)).put(brands);
+        video.putInt(8).put("free".getBytes(StandardCharsets.ISO_8859_1));
+        // the name says the opposite: only the content counts
+        Path file = Files.write(temp.resolve(expected == MediaFormat.MP4 ? "clip.mov" : "clip.mp4"), video.array());
+
+        assertThat(inspector.inspect(file)).isEqualTo(new Inspection.Valid(expected, Optional.empty()));
     }
 
     @Test
